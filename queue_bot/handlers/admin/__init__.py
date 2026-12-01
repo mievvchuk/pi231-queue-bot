@@ -3,7 +3,7 @@ from .common import F, Router, StateFilter
 from .states import AdminPanelState, AdminUserState, AdminSubjectsState, AdminOrderState, AdminManageState
 from .guards import AdminOnly, _is_admin_filter, admin_state_filter
 from .presentation import get_open_session, get_admin_queue_menu, get_admin_student_menu, open_admin_queue_manager, open_admin_student_list, open_admin_student_manager, format_user_card, show_users_list
-from .panels import admin_quick_manage_from_student_view, admin_switch_to_student_queue_view, admin_panel_open, admin_more_panel, admin_reports_removed, permanent_queue_notice, admin_category_queues
+from .panels import admin_quick_manage_from_student_view, admin_switch_to_student_queue_view, admin_panel_open, admin_reports_removed, permanent_queue_notice, admin_category_queues
 from .subjects import admin_view_subjects_menu, admin_add_teacher_start, admin_add_teacher_subject_picked, admin_add_teacher_name_received, admin_add_new_subject_start, admin_add_new_subject_name_received, admin_add_new_subject_teacher_received, admin_rename_subject_start, admin_rename_subject_picked, admin_rename_subject_name_received, admin_remove_teacher_start, admin_remove_teacher_subject_picked, admin_remove_teacher_confirmed, admin_delete_subject_start, admin_delete_subject_picked, admin_delete_subject_confirmed
 from .subjects import admin_pick_pair_plan, admin_pair_plan_subject_selected, admin_save_pair_plan
 from .users import admin_category_users
@@ -23,8 +23,6 @@ router.include_router(labs_router)
 
 router.message(F.text == '⚡ Керувати чергою (Адмін)', StateFilter('*'))(admin_quick_manage_from_student_view)
 router.message(F.text == '👤 Як студент (Моє місце)', StateFilter('*'))(admin_switch_to_student_queue_view)
-router.message(F.text.in_({'⚡ Адмін-панель', '🔙 В адмін-панель'}), StateFilter('*'))(admin_panel_open)
-router.message(F.text == 'Ще для адміна', StateFilter('*'))(admin_more_panel)
 router.message(F.text.in_({'🔒 Відкрити/закрити', '🔒 Відкрити/закрити запис', '🔒 Закрити запис',
     '🔓 Відкрити запис', '📦 Завершити чергу', '📦 Завершити й архівувати', '📦 Нова черга (порожня)'}), StateFilter('*'))(permanent_queue_notice)
 router.message(AdminPanelState.select_queue_for_close, F.text.startswith('📋 '))(permanent_queue_notice)

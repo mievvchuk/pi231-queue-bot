@@ -43,6 +43,7 @@ def make_reply_keyboard(rows: list[list[str | KeyboardButton]]) -> ReplyKeyboard
 
 
 JOURNAL_TEXT = 'Електронний журнал'
+ADMIN_PANEL_TEXT = '⚡ Адмін-панель'
 
 
 def journal_web_app() -> WebAppInfo | None:
@@ -55,7 +56,7 @@ def get_reply_menu(conn, telegram_id: int) -> ReplyKeyboardMarkup:
     """Main navigation for the Telegram bot."""
     rows = [['Черги', '📅 Розклад'], [JOURNAL_TEXT], ['👥 Моя підгрупа'], ['❓ Допомога', '🐞 Повідомити про баг']]
     if admins.is_admin(conn, telegram_id):
-        rows.append(['⚡ Режим адміна'])
+        rows.append([ADMIN_PANEL_TEXT])
     return make_reply_keyboard(rows)
 
 
@@ -116,25 +117,15 @@ def get_queue_swap_reply_menu(wish=None):
 
 
 def get_admin_reply_menu(is_owner: bool = True) -> ReplyKeyboardMarkup:
-    """Daily administration first; secondary tools are grouped separately."""
-    return make_reply_keyboard([
+    rows = [
         ['📋 Черги та студенти', '📅 Розклад і заміни'],
         [JOURNAL_TEXT],
+        ['🗳 Опитування', '👥 Список групи'],
         ['❓ Допомога', '🐞 Повідомити про баг'],
-        ['👤 Режим студента'],
-        ['Ще для адміна'],
-    ])
-
-
-def get_admin_more_menu(is_owner: bool = True) -> ReplyKeyboardMarkup:
-    rows = [
-        ["🗳 Опитування"],
     ]
     if is_owner:
-        rows.append(["👥 Список групи", "⚙️ Налаштування"])
-    else:
-        rows.append(["👥 Список групи"])
-    rows.append(['🔙 В адмін-панель'])
+        rows.append(['⚙️ Налаштування'])
+    rows.append(['🏠 Головне меню'])
     return make_reply_keyboard(rows)
 
 

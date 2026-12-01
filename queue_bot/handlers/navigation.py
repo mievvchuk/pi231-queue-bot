@@ -5,7 +5,7 @@ from aiogram.fsm.state import State, StatesGroup
 
 from queue_bot.handlers import journal as journal_handlers
 from queue_bot.handlers import schedule as schedule_handlers
-from queue_bot.handlers.common import JOURNAL_TEXT, get_reply_menu, get_student_more_menu
+from queue_bot.handlers.common import ADMIN_PANEL_TEXT, JOURNAL_TEXT, get_reply_menu, get_student_more_menu
 from queue_bot.services import admins, queues, users
 from queue_bot.services.errors import BotError
 
@@ -50,10 +50,8 @@ async def student_more_section(message, state, conn):
 
 
 async def admin_home(message, state, conn):
-    admins.require_admin(conn, message.from_user.id)
     from queue_bot.handlers.admin import admin_panel_open
     await admin_panel_open(message, state, conn)
-    await state.update_data(ui_mode='admin')
 
 
 async def switch_student(message, state, conn, subjects):
@@ -98,19 +96,14 @@ async def admin_mode(message, state, conn, subjects):
         await admin_home(message, state, conn)
 
 
-@router.message(F.text.in_({'⚡ Адмін-панель', '🔙 В адмін-панель'}), StateFilter('*'))
+@router.message(F.text.in_({ADMIN_PANEL_TEXT, '🔙 В адмін-панель', 'Ще для адміна'}), StateFilter('*'))
 async def admin_panel(message, state, conn):
     await admin_home(message, state, conn)
 
 
 @router.message(F.text.in_({'🏠 Головне меню', 'Головне меню', '🏠 Головне меню (Як студент)'}), StateFilter('*'))
 async def home(message, state, conn):
-    current = await state.get_state() or ''
-    mode = (await state.get_data()).get('ui_mode')
-    if message.text != '🏠 Головне меню (Як студент)' and (current.startswith('Admin') or mode == 'admin'):
-        await admin_home(message, state, conn)
-    else:
-        await student_home(message, state, conn)
+    await student_home(message, state, conn)
 
 
 @router.message(AdminNavigation.queue, F.text.in_({'🔙 Назад', '🔙 До черг', '🔙 До списку черг'}))

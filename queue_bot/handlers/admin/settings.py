@@ -16,9 +16,13 @@ from .common import (
 )
 
 
-async def admin_back_to_main_panel(message: Message, state: FSMContext, conn=None):
+async def admin_back_to_main_panel(message: Message, state: FSMContext, conn):
+    if await state.get_state() == AdminPanelState.in_main_menu.state:
+        from queue_bot.handlers.navigation import student_home
+        await student_home(message, state, conn)
+        return
     from .panels import admin_panel_open
-    await admin_panel_open(message, state, conn=conn)
+    await admin_panel_open(message, state, conn)
 
 
 

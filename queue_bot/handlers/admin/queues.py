@@ -117,7 +117,7 @@ async def receive_student_names(message: Message, state: FSMContext, conn, subje
             await state.update_data(session_id=session_id)
             await open_admin_queue_manager(message, conn, subjects, session_id, state=state)
         else:
-            await admin_panel_open(message, state)
+            await admin_panel_open(message, state, conn)
         return
 
     lines = [line.strip() for line in message.text.split("\n") if line.strip()]
@@ -220,7 +220,7 @@ async def back_to_students_list(message: Message, state: FSMContext, conn, subje
     data = await state.get_data()
     session_id = data.get("session_id")
     if not session_id:
-        await admin_panel_open(message, state)
+        await admin_panel_open(message, state, conn)
         return
     page = data.get("students_page", 1)
     await state.set_state(AdminOrderState.picking_student)
@@ -236,7 +236,7 @@ async def back_to_queue_manager_from_any(message: Message, state: FSMContext, co
     data = await state.get_data()
     session_id = data.get("session_id")
     if not session_id:
-        await admin_panel_open(message, state)
+        await admin_panel_open(message, state, conn)
         return
     await state.clear()
     await state.update_data(session_id=session_id)

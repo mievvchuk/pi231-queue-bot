@@ -168,19 +168,17 @@ def test_new_grouped_keyboards(conn):
     more_texts = [b.text for r in get_student_more_menu(conn, 999).keyboard for b in r]
     assert {'❓ Допомога', '🐞 Повідомити про баг'} <= set(more_texts)
     assert '⚡ Адмін-панель' not in more_texts
-    assert '⚡ Режим адміна' in [b.text for r in get_reply_menu(conn, 100).keyboard for b in r]
+    assert '⚡ Адмін-панель' in [b.text for r in get_reply_menu(conn, 100).keyboard for b in r]
     # Адмінські функції (опитування, заміни) не повинні бути в меню студента:
     assert "🗳 Опитування" not in student_texts
     assert "🔄 Заміни" not in student_texts
 
     admin_kb = get_admin_reply_menu()
     admin_texts = [btn.text for row in admin_kb.keyboard for btn in row]
-    assert admin_texts == ['📋 Черги та студенти', '📅 Розклад і заміни', 'Електронний журнал', '❓ Допомога', '🐞 Повідомити про баг', '👤 Режим студента', 'Ще для адміна']
-    from queue_bot.handlers.common import get_admin_more_menu
-    more_admin = [b.text for row in get_admin_more_menu().keyboard for b in row]
-    assert {'🗳 Опитування', '👥 Список групи', '⚙️ Налаштування'} <= set(more_admin)
-    assert '👤 Режим студента' not in more_admin
-    assert '⚙️ Налаштування' not in [b.text for row in get_admin_more_menu(is_owner=False).keyboard for b in row]
+    assert admin_texts == ['📋 Черги та студенти', '📅 Розклад і заміни', 'Електронний журнал',
+                           '🗳 Опитування', '👥 Список групи', '❓ Допомога', '🐞 Повідомити про баг',
+                           '⚙️ Налаштування', '🏠 Головне меню']
+    assert '⚙️ Налаштування' not in [b.text for row in get_admin_reply_menu(is_owner=False).keyboard for b in row]
 
     polls_kb = get_admin_polls_menu()
     polls_texts = [btn.text for row in polls_kb.keyboard for btn in row]
@@ -188,7 +186,7 @@ def test_new_grouped_keyboards(conn):
     assert "📡 Активні опитування" in polls_texts
     assert "📦 Історія опитувань" in polls_texts
 
-    assert '📊 Звіти та статистика' not in more_admin
+    assert '📊 Звіти та статистика' not in admin_texts
 
 
 @pytest.mark.asyncio
