@@ -54,15 +54,18 @@ def journal_web_app() -> WebAppInfo | None:
 
 def get_reply_menu(conn, telegram_id: int) -> ReplyKeyboardMarkup:
     """Main navigation for the Telegram bot."""
-    rows = [['Черги', '📅 Розклад'], [JOURNAL_TEXT], ['👥 Моя підгрупа'], ['❓ Допомога', '🐞 Повідомити про баг']]
+    rows = [['Черги', '📅 Розклад'], [JOURNAL_TEXT, 'Ще']]
     if admins.is_admin(conn, telegram_id):
         rows.append([ADMIN_PANEL_TEXT])
     return make_reply_keyboard(rows)
 
 
-def get_student_more_menu(conn, telegram_id: int) -> ReplyKeyboardMarkup:
-    # Compatibility for old keyboards: all actions now live on the main screen.
-    return get_reply_menu(conn, telegram_id)
+def get_student_more_menu() -> ReplyKeyboardMarkup:
+    return make_reply_keyboard([
+        ['👥 Моя підгрупа'],
+        ['❓ Допомога', '🐞 Повідомити про баг'],
+        ['🏠 Головне меню'],
+    ])
 
 
 def get_queue_view_reply_menu(is_admin: bool = False, can_edit_labs: bool = False, back_text: str = '🔙 До черг') -> ReplyKeyboardMarkup:
@@ -118,14 +121,13 @@ def get_queue_swap_reply_menu(wish=None):
 
 def get_admin_reply_menu(is_owner: bool = True) -> ReplyKeyboardMarkup:
     rows = [
-        ['📋 Черги та студенти', '📅 Розклад і заміни'],
-        [JOURNAL_TEXT],
-        ['🗳 Опитування', '👥 Список групи'],
-        ['❓ Допомога', '🐞 Повідомити про баг'],
+        ['📋 Черги', '📅 Розклад і заміни'],
+        [JOURNAL_TEXT, '👥 Список групи'],
     ]
     if is_owner:
-        rows.append(['⚙️ Налаштування'])
-    rows.append(['🏠 Головне меню'])
+        rows.extend([['🗳 Опитування', '⚙️ Налаштування'], ['🏠 Головне меню']])
+    else:
+        rows.append(['🗳 Опитування', '🏠 Головне меню'])
     return make_reply_keyboard(rows)
 
 

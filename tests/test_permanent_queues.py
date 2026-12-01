@@ -77,6 +77,19 @@ async def test_help_and_cancelled_bug_report_return_to_admin_main(conn, app):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('feature,back', [('❓ Допомога', '🔙 Назад'), ('🐞 Повідомити про баг', '🔙 Скасувати')])
+async def test_support_opened_from_student_more_returns_to_that_menu(app, feature, back):
+    await send(app, 'Ще', uid=1)
+    await send(app, feature, uid=1)
+    await send(app, back, uid=1)
+    buttons = [b.text for row in app[1].call_args[0][0].reply_markup.keyboard for b in row]
+    assert buttons == ['👥 Моя підгрупа', '❓ Допомога', '🐞 Повідомити про баг', '🏠 Головне меню']
+    await send(app, '🏠 Головне меню', uid=1)
+    buttons = [b.text for row in app[1].call_args[0][0].reply_markup.keyboard for b in row]
+    assert buttons == ['Черги', '📅 Розклад', 'Електронний журнал', 'Ще']
+
+
+@pytest.mark.asyncio
 async def test_old_telegram_finish_and_close_buttons_cannot_end_permanent_queue(conn, app):
     sid = queues.create_session(conn, 100, 1, 1)
     queues.join_queue(conn, 1, sid)

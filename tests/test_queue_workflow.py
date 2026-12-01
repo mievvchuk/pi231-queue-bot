@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from queue_bot.handlers.attendance import LateTime, screen_keyboard
+from queue_bot.handlers.navigation import StudentNavigation
 from queue_bot.services import attendance as a, queues
 from queue_bot.services.lesson_notifier import deliver
 from tests.test_attendance import lesson, own, answer
@@ -121,8 +122,9 @@ async def test_main_sections_exit_unfinished_input_and_return_to_main_menu(conn,
         assert data['queue_search'] is True
         assert expected in [b.text for r in method.reply_markup.inline_keyboard for b in r]
     else:
-        assert await app[0].storage.get_state(key()) is None
+        assert await app[0].storage.get_state(key()) == StudentNavigation.more.state
         assert expected in [b.text for r in method.reply_markup.keyboard for b in r]
     await send(app, '🏠 Головне меню')
+    assert await app[0].storage.get_state(key()) is None
     method = app[1].call_args[0][0]
-    assert [b.text for r in method.reply_markup.keyboard for b in r] == ['Черги', '📅 Розклад', 'Електронний журнал', '👥 Моя підгрупа', '❓ Допомога', '🐞 Повідомити про баг']
+    assert [b.text for r in method.reply_markup.keyboard for b in r] == ['Черги', '📅 Розклад', 'Електронний журнал', 'Ще']

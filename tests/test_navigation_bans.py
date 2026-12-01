@@ -133,13 +133,13 @@ async def test_admin_panel_contains_all_actions_and_returns_to_student_mode(conn
     assert '⚡ Адмін-панель' in buttons()
     await send(app, '⚡ Адмін-панель', uid=uid)
     assert (await data(app, uid))['ui_mode'] == 'admin'
-    assert {'📋 Черги та студенти', '📅 Розклад і заміни', '🗳 Опитування',
+    assert {'📋 Черги', '📅 Розклад і заміни', '🗳 Опитування',
             '👥 Список групи', '🏠 Головне меню'} <= set(buttons())
     assert ('⚙️ Налаштування' in buttons()) is owner
     assert 'Ще для адміна' not in buttons()
     assert '👤 Режим студента' not in buttons()
 
-    await send(app, '📋 Черги та студенти', uid=uid)
+    await send(app, '📋 Черги', uid=uid)
     await send(app, '🔙 В адмін-панель', uid=uid)
     assert (await data(app, uid))['ui_mode'] == 'admin'
     assert '🗳 Опитування' in buttons()

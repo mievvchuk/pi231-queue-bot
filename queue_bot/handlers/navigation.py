@@ -20,6 +20,7 @@ class AdminNavigation(StatesGroup):
 
 class StudentNavigation(StatesGroup):
     queue = State()
+    more = State()
 
 
 async def student_home(message, state, conn, note=''):
@@ -45,8 +46,8 @@ async def student_more_section(message, state, conn):
         raise BotError('Спочатку зареєструйтесь: /start')
     await state.clear()
     await state.update_data(ui_mode='student')
-    await message.answer('Ще\nОсновні дії перенесено на головний екран.',
-                         reply_markup=get_student_more_menu(conn, message.from_user.id))
+    await state.set_state(StudentNavigation.more)
+    await message.answer('Ще', reply_markup=get_student_more_menu())
 
 
 async def admin_home(message, state, conn):

@@ -162,15 +162,27 @@ async def reply_main_menu(message: Message, state: FSMContext, conn):
 
 
 async def remember_support_home(state):
+    from queue_bot.handlers.navigation import StudentNavigation
+
     current = await state.get_state() or ''
     data = await state.get_data()
-    await state.update_data(support_mode='admin' if str(current).startswith('Admin') or data.get('ui_mode') == 'admin' else 'student')
+    if current.startswith('Admin') or data.get('ui_mode') == 'admin':
+        mode = 'admin'
+    elif current == StudentNavigation.more.state:
+        mode = 'more'
+    else:
+        mode = 'student'
+    await state.update_data(support_mode=mode)
 
 
 async def return_from_support(message, state, conn):
-    from queue_bot.handlers.navigation import admin_home, student_home
-    if (await state.get_data()).get('support_mode') == 'admin':
+    from queue_bot.handlers.navigation import admin_home, student_home, student_more_section
+
+    mode = (await state.get_data()).get('support_mode')
+    if mode == 'admin':
         await admin_home(message, state, conn)
+    elif mode == 'more':
+        await student_more_section(message, state, conn)
     else:
         await student_home(message, state, conn)
 
@@ -209,7 +221,7 @@ async def open_menu(callback: CallbackQuery, state: FSMContext, conn):
 async def help_screen(callback: CallbackQuery):
     await show(
         callback,
-        "❓ <b>Довідка</b>\n\nВідкрийте «❓ Допомога» в головному меню для перегляду розділів.",
+        "❓ <b>Довідка</b>\n\nУ головному меню натисніть «Ще», а потім «❓ Допомога».",
         make_keyboard([[("Назад", "menu")]]),
     )
 
