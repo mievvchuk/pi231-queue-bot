@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime, date, timedelta
 
 import pytest
@@ -100,3 +101,26 @@ async def test_bot_and_miniapp_hide_zero_count_subjects(conn, client):
     assert [lesson['subject'] for lesson in payload['lessons']] == ['ЛМВ']
     assert all(lesson['subject'] != 'МН' for slot in payload['slots'] for lesson in slot['lessons'])
     assert 'МН' not in schedule.format_schedule_for_date(conn, schedule.read_schedule(conn), target)
+
+
+def test_completed_subject_stays_hidden_after_timetable_is_replaced_and_reopened(conn, db_path, finished_course):
+    start, data = finished_course
+    after_last = start.replace(hour=9, minute=50)
+    next_week = (start + timedelta(days=7)).date()
+    assert [lesson['subject'] for lesson in schedule.get_actual_schedule(conn, data, next_week, now=after_last)[0]] == ['ЛМВ']
+
+    # Import shifts the recurring last pair later in the day. It must not
+    # reinterpret the earlier pair that had already completed the subject.
+    schedule.replace_schedule_from_backup(conn, {'friday': [
+        {'pair': 2, 'subject': 'МН'}, {'pair': 3, 'subject': 'ЛМВ'}]})
+
+    with closing(connect(db_path)) as reopened:
+        updated = schedule.read_schedule(reopened)
+        lessons, _ = schedule.get_actual_schedule(reopened, updated, next_week, now=after_last)
+        assert [lesson['subject'] for lesson in lessons] == ['ЛМВ']
+        plan, = schedule.get_remaining_pairs(reopened, now=after_last).values()
+        assert (plan['remaining'], plan['exhausted_at']) == (0, int(start.timestamp()))
+
+        schedule.save_subject_pair_plan(reopened, 'МН', 2, now=after_last)
+        lessons, _ = schedule.get_actual_schedule(reopened, updated, next_week, now=after_last)
+        assert [lesson['subject'] for lesson in lessons] == ['МН', 'ЛМВ']

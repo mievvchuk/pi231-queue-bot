@@ -251,7 +251,8 @@ CREATE TABLE IF NOT EXISTS subject_pair_plans (
     subject_name TEXT NOT NULL,
     base_count INTEGER NOT NULL CHECK (base_count >= 0),
     end_date TEXT NOT NULL,
-    saved_at BIGINT NOT NULL
+    saved_at BIGINT NOT NULL,
+    completed_at BIGINT
 );
 CREATE TABLE IF NOT EXISTS schedule_teachers (
     lesson_id INTEGER NOT NULL REFERENCES schedule_lessons(id) ON DELETE CASCADE,
@@ -494,6 +495,7 @@ class PGConnectionWrapper:
         with self.raw.cursor() as cur:
             cur.execute(PG_SCHEMA)
             cur.execute(SCHEDULE_SCHEMA.replace("id INTEGER PRIMARY KEY", "id SERIAL PRIMARY KEY", 1))
+            cur.execute("ALTER TABLE subject_pair_plans ADD COLUMN IF NOT EXISTS completed_at BIGINT;")
             cur.execute('ALTER TABLE lesson_attendance ADD COLUMN IF NOT EXISTS turn_due BIGINT;')
             cur.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TEXT;')
             cur.execute('ALTER TABLE working_saturdays ADD COLUMN IF NOT EXISTS pairs_count INTEGER;')
@@ -606,6 +608,10 @@ def connect(db_target: str):
     if journal_columns and 'deleted_at' not in journal_columns:
         conn.execute('ALTER TABLE journal_cells ADD COLUMN deleted_at TEXT')
     conn.executescript(SCHEDULE_SCHEMA)
+    with transaction(conn):
+        plan_columns = {row["name"] for row in conn.execute("PRAGMA table_info(subject_pair_plans)")}
+        if "completed_at" not in plan_columns:
+            conn.execute("ALTER TABLE subject_pair_plans ADD COLUMN completed_at BIGINT")
     return conn
 
 

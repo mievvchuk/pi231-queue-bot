@@ -387,7 +387,8 @@ def save_subject_pair_plan(conn, subject: str, base_count: int, *, now=None) -> 
         """INSERT INTO subject_pair_plans (subject_key, subject_name, base_count, end_date, saved_at)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT (subject_key) DO UPDATE SET subject_name = excluded.subject_name,
-             base_count = excluded.base_count, end_date = excluded.end_date, saved_at = excluded.saved_at""",
+             base_count = excluded.base_count, end_date = excluded.end_date, saved_at = excluded.saved_at,
+             completed_at = NULL""",
         (subject_name(subject), subject, base_count, "", int(now.timestamp())),
     )
 
@@ -421,9 +422,15 @@ def get_remaining_pairs(conn, *, now: datetime | None = None, project_finish: bo
     today = now.date()
     plans = get_subject_pair_plans(conn)
     for plan in plans.values():
-        plan["remaining"] = plan["base_count"]
-        plan["finish_date"] = None
-        plan["exhausted_at"] = None
+        completed_at = plan["completed_at"]
+        if completed_at is not None and completed_at <= now.timestamp():
+            plan["remaining"] = 0
+            plan["finish_date"] = datetime.fromtimestamp(completed_at, UK_TZ).date().isoformat()
+            plan["exhausted_at"] = completed_at
+        else:
+            plan["remaining"] = plan["base_count"]
+            plan["finish_date"] = None
+            plan["exhausted_at"] = None
     active = {key: plan for key, plan in plans.items() if plan["remaining"]}
     if not active:
         return plans
@@ -460,7 +467,16 @@ def get_remaining_pairs(conn, *, now: datetime | None = None, project_finish: bo
                 plan["remaining"] -= 1
                 if not plan["remaining"]:
                     plan["finish_date"] = day.isoformat()
-                    plan["exhausted_at"] = int(begins.timestamp())
+                    completed_at = int(begins.timestamp())
+                    plan["exhausted_at"] = completed_at
+                    # A later timetable edit cannot undo completion. A manual
+                    # baseline reset wins over a calculation already in flight.
+                    conn.execute(
+                        """UPDATE subject_pair_plans SET completed_at = ?
+                           WHERE subject_key = ? AND saved_at = ? AND base_count = ?
+                               AND completed_at IS NULL""",
+                        (completed_at, key, plan["saved_at"], plan["base_count"]),
+                    )
 
     if not project_finish:
         return plans

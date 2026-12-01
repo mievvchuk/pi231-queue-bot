@@ -63,6 +63,27 @@ def test_postgres_subgroup_restart_and_permanent_queue_deletion(pg_conn):
         assert conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0
 
 
+def test_postgres_completion_survives_schema_restart_and_timetable_edit(pg_conn):
+    from queue_bot.services import schedule
+
+    conn = pg_conn
+    last_pair = datetime(2026, 11, 27, 8, 30, tzinfo=schedule.UK_TZ)
+    schedule.replace_schedule_from_backup(conn, {'friday': [{'pair': 1, 'subject': 'МН'}]})
+    schedule.save_subject_pair_plan(conn, 'МН', 1, now=last_pair - timedelta(hours=1))
+    conn.execute('ALTER TABLE subject_pair_plans DROP COLUMN completed_at')
+    conn._init_schema()
+
+    after_last = last_pair.replace(hour=9, minute=50)
+    assert next(iter(schedule.get_remaining_pairs(conn, now=after_last).values()))['remaining'] == 0
+    schedule.replace_schedule_from_backup(conn, {'friday': [{'pair': 2, 'subject': 'МН'}]})
+    conn._init_schema()
+    lessons, _ = schedule.get_actual_schedule(conn, schedule.read_schedule(conn),
+                                             (last_pair + timedelta(days=7)).date(), now=after_last)
+    assert lessons == []
+    plan, = schedule.get_remaining_pairs(conn, now=after_last).values()
+    assert (plan['remaining'], plan['exhausted_at']) == (0, int(last_pair.timestamp()))
+
+
 def test_postgres_grid_imports_v1_grades_and_keeps_independent_components(pg_conn):
     from queue_bot.services import journal
     conn=pg_conn
