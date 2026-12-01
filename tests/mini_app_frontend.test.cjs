@@ -689,3 +689,25 @@ for (const design of [false, true]) test('consultation queues display selected l
   assert.match(text, /Здав/);
   assert.match(text, /Лабораторні та час/);
 });
+
+test('refreshing a queue deleted elsewhere returns to the up-to-date list', async () => {
+  const {app, context} = setup(true);
+  app.setRender(() => {});
+  app.S.tab = 'admin';
+  app.S.mode = 'admin';
+  app.S.modeInitialized = true;
+  app.S.queue = {id: 14, subject: 'Видалена черга', status: 'open'};
+  const requested = [];
+  context.fetch = async url => {
+    requested.push(url);
+    if (url.includes('/bootstrap')) {
+      return result({...app.S.data, queues: [{id: 15}]});
+    }
+    return result({error: 'Ця черга вже завершена або недоступна.'}, 400);
+  };
+  await app.load();
+  assert.equal(app.S.queue, null);
+  assert.equal(app.S.fatal, null);
+  assert.equal(app.S.data.queues[0].id, 15);
+  assert.ok(requested.every(url => !url.includes('/queues/14')));
+});

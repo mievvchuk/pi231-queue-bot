@@ -57,6 +57,7 @@ def test_postgres_subgroup_restart_and_permanent_queue_deletion(pg_conn):
     conn._init_schema()
     assert users.get_user(conn, 1)['subgroup'] == 2
     queues.delete_session(conn, 100, sid)
+    conn._init_schema()
     assert queues.get_session(conn, sid) is None
     for table in ('queue_entries', 'swap_requests', 'lesson_runs', 'lesson_attendance', 'lesson_messages'):
         assert conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0

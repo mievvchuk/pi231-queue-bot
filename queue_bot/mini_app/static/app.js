@@ -518,10 +518,12 @@
         if (S.tab === "admin") S.tab = "queues";
       }
       const sid = S.queue?.id;
-      if (sid) {
+      if (sid && data.queues.some(queue => queue.id === sid)) {
         const detail = await api("/queues/" + sid);
         if (epoch !== S.epoch) return;
         S.queue = detail;
+      } else if (sid) {
+        S.queue = null;
       }
       S.fatal = null;
     } catch (error) {
@@ -1064,6 +1066,7 @@
           () => features.open("admin-history", false, "?sid=" + q.id),
           "button secondary",
         ),
+        btn("Видалити чергу", () => features.confirmQueueDeletion(q), "text-button danger"),
       );
     const readyIds = new Set(q.lesson?.ready_ids || []);
     let previousGroup = null;
@@ -2219,7 +2222,12 @@
     if (document.visibilityState === 'visible' && S.tab === 'schedule' && !S.busy && !S.loading && !document.querySelector('.sheet')) void refreshSchedule();
   }, 60000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {if(S.tab === 'schedule' && !S.busy && !S.loading && !document.querySelector('.sheet')) void refreshSchedule(); features?.tick?.(); if(S.queue && !S.busy && !S.loading && !document.querySelector('.sheet')) void load();}
+    if (document.visibilityState !== 'visible') return;
+    features?.tick?.();
+    if (S.busy || S.loading || document.querySelector('.sheet')) return;
+    if (S.queue || (!S.feature && ['admin', 'queues'].includes(S.tab))) {
+      if (S.data) void load();
+    } else if (S.tab === 'schedule' && !S.feature) void refreshSchedule();
   });
   theme();
   tg?.onEvent?.("themeChanged", theme);

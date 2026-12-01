@@ -85,7 +85,7 @@ window.createPI231Features = function (H) {
   const allowed = (key) =>
     ownerKeys.has(key)
       ? owner() && H.isAdmin()
-      : key.startsWith("admin-")
+      : key?.startsWith("admin-")
         ? H.isAdmin()
         : true;
   const current = (token, epoch, key) =>
@@ -193,6 +193,25 @@ window.createPI231Features = function (H) {
   function confirm(title, description, path, body) {
     const panel = sheet(title, description);
     panel.append(form([], "Підтвердити", (ctx) => send(path, body, ctx)));
+  }
+  function confirmQueueDeletion(queue) {
+    if (!H.isAdmin() || S.busy) return;
+    const panel = sheet("Видалити чергу?",
+      [queue.subject, queue.teacher, "Чергу, усі її записи та історію буде видалено безповоротно."].filter(Boolean).join("\n"));
+    panel.append(form([], "Підтвердити видалення", async ctx => {
+      await send(adminPath("admin-history"), { action: "delete", session_id: queue.id }, ctx, false);
+      if (!current(ctx.token, ctx.epoch, ctx.key)) return;
+      S.data.queues = rows(S.data.queues).filter(item => item.id !== queue.id);
+      S.data.swaps = rows(S.data.swaps).filter(item => item.session_id !== queue.id);
+      S.data.outgoing_swaps = rows(S.data.outgoing_swaps).filter(item => item.session_id !== queue.id);
+      if (ctx.key === "admin-history") {
+        await open("admin-history", true);
+      } else {
+        S.queue = null;
+        S.tab = "admin";
+        await H.load();
+      }
+    }));
   }
   function edit(title, children, label, handler) {
     sheet(title, "Перевір дані перед підтвердженням.").append(
@@ -554,9 +573,7 @@ window.createPI231Features = function (H) {
       });
       return [btn('До списку сесій',()=>open('admin-history'),'button secondary'),caption,
         card(el('h2',{},session?.subject||'Обрана сесія'),sessionMeta(session),
-          session?btn('Видалити чергу',()=>confirm('Видалити чергу?',
-            session.subject+' · Чергу, усі її записи та історію буде видалено безповоротно.',
-            adminPath('admin-history'),{action:'delete',session_id:session.id}),'text-button danger'):null,
+          session ? btn('Видалити чергу', () => confirmQueueDeletion(session), 'text-button danger') : null,
           el('h3',{},'Учасники сесії · '+people.size),
           el('div',{class:'history-participants'},...(participants.length?participants:[el('p',{class:'empty'},'У цій сесії ще немає учасників.')])) )];
     }
@@ -1542,7 +1559,7 @@ window.createPI231Features = function (H) {
     );
     return main;
   }
-  return { open, page,
+  return { open, page, confirmQueueDeletion,
     tick: () => { if(S.feature==='admin-saturdays' && allowed('admin-saturdays') && !state.loading && !state.error) saturdayTicker?.(); },
   };
 };

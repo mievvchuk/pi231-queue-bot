@@ -666,6 +666,7 @@ test("deleting a queue requires confirmation and reloads the active list", async
     };
   });
   S.mode = "admin";
+  S.data.queues = [session, { id: 15, subject: "Інша черга" }];
   await features.open("admin-history", false, "?sid=14");
   const remove = descendants(features.page("admin-history")).find(n => n.tag === "button" && n.textContent === "Видалити чергу");
   remove.events.click();
@@ -674,4 +675,32 @@ test("deleting a queue requires confirmation and reloads the active list", async
   await form.events.submit({ preventDefault() {} });
   assert.deepEqual(writes.map(body => [body.action, body.session_id]), [["delete", 14]]);
   assert.doesNotMatch(features.page("admin-history").textContent, /КПЗ/);
+  assert.deepEqual(Array.from(S.data.queues, queue => queue.id), [15]);
+});
+
+
+test("queue details delete only the confirmed queue and reload the admin list", async () => {
+  const session = { id: 14, subject: "КПЗ", teacher: "Викладач", status: "closed" };
+  const survivor = { id: 15 };
+  const writes = [];
+  let reloads = 0;
+  const { features, S, panels } = setup(async (path, body) => {
+    writes.push([path, body.action, body.session_id]);
+    return { message: "Чергу видалено." };
+  }, { load: async () => {
+    reloads++;
+    assert.equal(S.queue, null);
+    assert.equal(S.tab, "admin");
+    assert.deepEqual(Array.from(S.data.queues), [survivor]);
+  }});
+  S.mode = "admin";
+  S.feature = null;
+  S.queue = session;
+  S.data.queues = [session, survivor];
+  features.confirmQueueDeletion(session);
+  assert.match(panels[0].textContent, /Підтвердити/);
+  assert.equal(writes.length, 0);
+  await descendants(panels[0]).find(n => n.tag === "form").events.submit({ preventDefault() {} });
+  assert.deepEqual(writes, [["/admin/manage/history", "delete", 14]]);
+  assert.equal(reloads, 1);
 });

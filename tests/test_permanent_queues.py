@@ -2,6 +2,7 @@ from aiogram.fsm.storage.base import StorageKey
 import pytest
 
 from queue_bot.services import admins, attendance, queues
+from queue_bot.storage.database import connect
 from tests.test_mini_app import client, headers
 from tests.test_navigation_bans import app, send
 
@@ -30,6 +31,30 @@ async def test_signup_is_permanent_and_legacy_close_finish_requests_do_not_chang
         json={'action':'finish','session_id':sid,'create_new':True})).status == 400
     assert before == [dict(row) for row in queues.get_entries(conn, sid)]
     assert conn.execute('SELECT COUNT(*) FROM queue_sessions').fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_deleted_queue_is_absent_from_bootstrap_and_after_reopening_database(client, conn, db_path):
+    deleted = queues.create_session(conn, 100, 1, 1)
+    survivor = queues.create_session(conn, 100, 1, 1, queue_type='consultation')
+    queues.join_queue(conn, 1, deleted)
+    conn.execute("UPDATE queue_sessions SET status = 'closed' WHERE id = ?", (deleted,))
+
+    response = await client.post('/api/miniapp/admin/manage/history?mode=admin', headers=headers(100),
+                                 json={'action': 'delete', 'session_id': deleted})
+    assert response.status == 200
+    for uid, mode in [(100, 'admin'), (1, 'student')]:
+        response = await client.get('/api/miniapp/bootstrap?mode=' + mode, headers=headers(uid))
+        assert response.status == 200
+        assert [queue['id'] for queue in (await response.json())['queues']] == [survivor]
+
+    restarted = connect(db_path)
+    try:
+        assert queues.get_session(restarted, deleted) is None
+        assert queues.get_entries(restarted, deleted) == []
+        assert [queue['id'] for queue in queues.list_sessions(restarted, ('open', 'closed'))] == [survivor]
+    finally:
+        restarted.close()
 
 
 @pytest.mark.asyncio
