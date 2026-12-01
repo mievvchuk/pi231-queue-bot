@@ -123,13 +123,15 @@ test('launch links require registration and ignore arbitrary feature names and o
   await app.openInitialFeature();
   assert.deepEqual(calls,[]);
   app.S.fatal=null;
+  context.location={search:''};
+  await app.openInitialFeature();
+  assert.deepEqual(calls,[]);
   context.location={search:'?page=owner'};
   await app.openInitialFeature();
-  assert.deepEqual(calls,['journal']);
-  calls.length=0;
+  assert.deepEqual(calls,[]);
   context.location={search:'?poll=12'};
   await app.openInitialFeature();
-  assert.deepEqual(calls,['journal']);
+  assert.deepEqual(calls,[]);
 });
 const schedule = (date) => ({
   date,
@@ -399,20 +401,29 @@ test("Liquid lens prevents a synthetic click from navigating twice after pointer
 
 const allNodes = node => node instanceof Element ? [node,...node.children.flatMap(allNodes)] : [];
 
-test('both sidebar modes expose the journal and student bottom tabs retain Profile',()=>{
-  const opened=[];
-  const {app}=setup(true,{open:key=>opened.push(key)});
-  app.S.mode='student';
-  let shell=app.design.navigation();
-  const journal=shell.querySelectorAll('[data-page]').find(n=>n.dataset.page==='journal');
-  assert.ok(journal);
-  journal.listeners.click();
-  assert.deepEqual(opened,['journal']);
-  const bottom=shell.querySelector('.bottom-nav');
-  assert.ok(bottom.querySelectorAll('[data-page]').some(n=>n.dataset.page==='profile'));
-  app.S.mode='admin';
-  shell=app.design.navigation();
-  assert.ok(shell.querySelectorAll('[data-page]').some(n=>n.dataset.page==='journal'));
+test('bottom navigation exposes the main destinations for each role', () => {
+  const opened = [];
+  const {app} = setup(true, {open: key => opened.push(key)});
+  const tabs = () => app.design.navigation().querySelector('.bottom-nav').querySelectorAll('[data-page]');
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['queues', 'schedule', 'journal', 'more']);
+  tabs().find(node => node.dataset.page === 'journal').listeners.click();
+  assert.deepEqual(opened, ['journal']);
+
+  app.S.mode = 'admin';
+  app.S.queue = {id: 1};
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['admin', 'admin-group', 'schedule', 'more']);
+  assert.equal(tabs().filter(node => node.attrs['aria-current'] === 'page').length, 1);
+  assert.equal(tabs().find(node => node.attrs['aria-current'] === 'page').dataset.page, 'admin');
+});
+
+test('the admin landing page puts direct access to active queues first', () => {
+  const {app} = setup(true);
+  app.S.mode = 'admin';
+  app.S.data.queues = [{id: 1, subject: 'Машинне навчання', teacher: 'Викладач', status: 'open', count: 2}];
+  const page = app.adminPage();
+  assert.match(page.textContent, /Створити чергу/);
+  assert.match(page.textContent, /Машинне навчання/);
+  assert.doesNotMatch(page.textContent, /Поточні дані|Швидкі дії/);
 });
 
 for(const design of [false,true]) test('permanent queues have no signup toggles or whole-queue finish actions, design='+design,()=>{
@@ -556,8 +567,8 @@ test('serving student sees their reminder and a separate response deadline in Ky
   assert.ok(page.textContent.includes('продовжіть час до 09:10'));
 });
 
-for(const design of [false,true]) test('queue search combines type and personal filters without losing the input, design='+design,()=>{
-  const {app,root}=setup(design);
+test('fallback queue search combines type and personal filters without losing the input',()=>{
+  const {app,root}=setup();
   app.S.data.queues=[
     {id:1,subject:'КПЗ',teacher:'Щуцький',type:'lesson',status:'open',count:5,my_position:2},
     {id:2,subject:'КПЗ',teacher:'Щуцький',type:'consultation',status:'closed',count:3,my_position:null},
@@ -607,6 +618,28 @@ for(const design of [false,true]) test('queue search combines type and personal 
 
 
 
+test('student queues show personal places first and retain search while changing type', () => {
+  const {app} = setup(true);
+  app.S.data.queues = [
+    {id: 1, subject: 'КПЗ', teacher: 'Щуцький', type: 'consultation', status: 'open', count: 3},
+    {id: 2, subject: 'КПЗ', teacher: 'Щуцький', type: 'lesson', status: 'open', count: 5, my_position: 2},
+    {id: 3, subject: 'ЛМВ', teacher: 'Кондратюк', type: 'lesson', status: 'open', count: 2},
+  ];
+  const page = app.queuesPage();
+  assert.ok(page.textContent.indexOf('Мої записи') < page.textContent.indexOf('Доступні черги'));
+  assert.match(page.textContent, /Місце №2/);
+  const search = page.querySelector('input');
+  search.value = 'кПз';
+  search.listeners.input();
+  assert.equal(page.querySelectorAll('.queue-row').length, 2);
+  const type = page.querySelector('select');
+  type.value = 'consultation';
+  type.listeners.change();
+  assert.equal(search.value, 'кПз');
+  assert.equal(page.querySelectorAll('.queue-row').length, 1);
+  assert.match(page.querySelector('.queue-row').textContent, /Консультація/);
+});
+
 test('admin mode switch remains visible in mobile topbar and profile',()=>{
   const {app}=setup(true,{open(){}});
   app.S.mode='student';app.S.data.me.is_admin=true;
@@ -628,7 +661,7 @@ test('bootstrap selects admin mode once and preserves deliberate student mode',a
 test('admin journal entry requests full group scope',()=>{
   const calls=[];const {app}=setup(true,{open:(...args)=>calls.push(args)});
   app.S.mode='admin';app.S.data.me.is_admin=true;
-  const link=app.design.navigation().querySelectorAll('[data-page]').find(n=>n.dataset.page==='journal');
+  const link=allNodes(app.morePage()).find(n=>n.attrs['data-destination']==='journal');
   link.listeners.click();
   assert.equal(calls[0][0],'journal');assert.match(calls[0][2],/scope=group/);
 });

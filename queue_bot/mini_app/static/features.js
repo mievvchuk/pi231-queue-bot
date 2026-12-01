@@ -1479,7 +1479,7 @@ window.createPI231Features = function (H) {
           state.token++;
           S.feature = null;
           navigate(
-            key.startsWith("admin-") || key === "owner" ? "admin" : "queues",
+            S.tab === "more" ? "more" : isAdmin() ? "admin" : "queues",
           );
         },
         "back-button",

@@ -4,7 +4,7 @@
     initData = tg?.initData || "",
     root = document.getElementById("app");
   const S = {
-    tab: "home",
+    tab: "queues",
     queueFilter: 'all',
     queueTypeFilter: 'all',
     search: '',
@@ -19,7 +19,6 @@
     scheduleDate: null,
     scheduleError: null,
     scheduleLoading: false,
-    users: [],
     busy: false,
     loading: false,
     epoch: 0,
@@ -459,7 +458,6 @@
   }
   function openFeature(key, force=false, query="") {
     if (S.busy || !features) return;
-    if (key === "help") S.tab = key;
     if(typeof history!=='undefined'&&typeof location!=='undefined'&&typeof URL!=='undefined'){
       const url=new URL(location.href);
       if(key==='journal'){
@@ -513,7 +511,7 @@
       S.data = data;
       if(!S.modeInitialized){
         S.mode=data.me.is_admin?'admin':'student';S.modeInitialized=true;
-        if(data.me.is_admin&&S.tab==='home')S.tab='admin';
+        if (data.me.is_admin && ['home', 'queues'].includes(S.tab)) S.tab = 'admin';
       }
       if (!data.me.is_admin) {
         S.mode = "student";
@@ -524,11 +522,6 @@
         const detail = await api("/queues/" + sid);
         if (epoch !== S.epoch) return;
         S.queue = detail;
-      }
-      if (S.tab === "admin" && !S.queue) {
-        const result = await api("/admin/users");
-        if (epoch !== S.epoch) return;
-        S.users = result.users;
       }
       S.fatal = null;
     } catch (error) {
@@ -841,6 +834,7 @@
     );
   }
   function morePage() {
+    if (design) return design.morePage();
     const links=[['journal','mortarboard','Електронний журнал','Лабораторні, оцінки та атестації'],['profile','profile','Профіль і мої обміни','Акаунт, записи та запити на обмін'],['help','help','Допомога','Як працюють черги'],['bugs','bugs','Звернення','Повідомити про проблему']];
     if(S.data.me.is_admin) links.unshift(['admin','admin','Керування групою','Черги, студенти та розклад']);
     return el('main',{},el('div',{class:'page-title'},el('h1',{},'Ще'),small('Усе інше — в одному місці.')),
@@ -2207,16 +2201,15 @@
       await openFeature('journal',false,'?'+new URLSearchParams([...params].filter(([key])=>['subject','period'].includes(key))).toString());
       return;
     }
-    if(!isAdmin())await openFeature('journal');
   }
   window.addEventListener?.('popstate',()=>{
     if(!S.data?.me.is_registered||S.busy)return;
     const params=new URLSearchParams(location.search);
     if(params.get('page')==='journal')void openInitialFeature();
-    else navigate(isAdmin()?'admin':'home');
+    else navigate(isAdmin() ? 'admin' : 'queues');
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !S.busy) {closeSheet();design?.closeMenu();}
+    if (event.key === "Escape" && !S.busy) closeSheet();
   });
   window.setInterval(() => {features?.tick?.();design?.tick?.();}, 1000);
   window.setInterval(() => {
@@ -2234,7 +2227,7 @@
     if (!S.busy) {
       S.queue = null;
       S.feature = null;
-      navigate(isAdmin() ? "admin" : "home");
+      navigate(S.tab === "more" ? "more" : isAdmin() ? "admin" : "queues");
     }
   });
   tg?.ready();
