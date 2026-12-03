@@ -9,7 +9,7 @@ from datetime import date
 import aiohttp
 
 from queue_bot import config
-from queue_bot.services import replacements
+from queue_bot.services import replacements, schedule
 from queue_bot.services.errors import BotError, UnreadableTable
 from queue_bot.services.schedule_notes import normalize_group, resolve_header_notes
 
@@ -42,9 +42,22 @@ TEACHER_EXPANSIONS = {
 }
 
 
+def _pair_from_start_time(text: str) -> int | None:
+    match = re.fullmatch(r"(\d{1,2})\s*:\s*(\d{2})", text.strip())
+    if not match:
+        return None
+    start_time = f"{int(match[1]):02d}:{int(match[2]):02d}"
+    for pair, (start, _) in schedule.PAIR_TIMES.items():
+        if start_time == start:
+            return pair
+    raise BotError(f"Час {start_time} не збігається з початком жодної пари в розкладі дзвінків. Внесіть заміну вручну.")
+
+
 def normalize_lesson_pair(raw_num, lessons_str: str = "") -> int:
-    """Перетворює номери уроків (наприклад 1-2, 3-4, 5-6, 7-8) на номер пари (1, 2, 3, 4)."""
+    """Перетворює номери уроків або час початку на номер пари."""
     text = str(lessons_str or raw_num or "").strip()
+    if (pair := _pair_from_start_time(text)) is not None:
+        return pair
     if "1-2" in text:
         return 1
     if "3-4" in text:
@@ -72,8 +85,11 @@ def normalize_lesson_pair(raw_num, lessons_str: str = "") -> int:
 
 
 def lesson_pairs(hours) -> list[int]:
-    """Academic hours from the '№' column to pairs: '1-2' -> [1], '3-6' -> [2, 3], '9-10' -> [5]."""
-    numbers = [int(x) for x in re.findall(r"\d+", str(hours or ""))]
+    """Convert academic hours or a start time from the '№' column to lesson pairs."""
+    text = str(hours or "")
+    if (pair := _pair_from_start_time(text)) is not None:
+        return [pair]
+    numbers = [int(x) for x in re.findall(r"\d+", text)]
     if not numbers or len(numbers) > 2:
         return []
     first, last = (numbers[0] + 1) // 2, max(numbers) // 2 or 1
@@ -378,7 +394,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
             "Перепиши в rows ВСЮ таблицю дослівно, рядок за рядком згори донизу, нічого не пропускаючи і нічого не вигадуючи.\n"
             "Кожен рядок — масив із 6 рядків: [Група, №, Кого замінили, Предмет, Викладач, Ауд.]. Порожня (об'єднана) клітинка — \"\".\n"
             "Клітинку 'Група' переписуй як є, навіть якщо в ній кілька груп через кому (наприклад 'КІ-231,233, ПІ-231,232').\n"
-            "№ — текст стовпця без змін ('1-2', '3-6', '9-10'): це академічні години, НЕ номер пари. Предмет дослівно, скорочення не розшифровуй.\n"
+            "№ — текст стовпця без змін: академічні години ('1-2', '3-6', '9-10') або час початку ('8:30', '11:50'). Предмет дослівно, скорочення не розшифровуй.\n"
         )
         rows_template = '  "rows": [["<група або порожньо>", "<№>", "<кого замінили>", "<предмет>", "<викладач>", "<ауд.>"]]\n'
         rows_scope = "rows — усі рядки таблиці."
@@ -387,7 +403,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
             f"Знайди рядок, у клітинці 'Група' якого написано саме {group_name}. Перепиши в rows дослівно цей рядок і всі рядки ОДРАЗУ під ним, "
             "у яких клітинка 'Група' порожня (об'єднана), до першого рядка з іншою групою. Інші групи не переписуй. Нічого не вигадуй.\n"
             f"- group: для першого рядка '{group_name}', для наступних об'єднаних — порожній рядок \"\".\n"
-            "- lessons: текст стовпця '№' без змін (наприклад '1-2', '3-6', '9-10'). Це академічні години, НЕ номер пари.\n"
+            "- lessons: текст стовпця '№' без змін: академічні години ('1-2', '3-6', '9-10') або час початку ('8:30', '11:50').\n"
             "- replaced: 'Кого замінили' або \"\"; subject: 'Предмет' дослівно (скорочення не розшифровуй); teacher: 'Викладач'; room: 'Ауд.'.\n"
             f"Групу {group_name} не плутай з КІ-231, ПІ-241, ПІ-232 тощо: збіг має бути повний. Якщо такого рядка немає — rows=[].\n"
         )
@@ -400,6 +416,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         "Може бути 1 або 2 фото ЧАСТИН ОДНІЄЇ таблиці. Розглянь усі зображення разом незалежно від порядку. Дата і примітки можуть бути на одному фото, а рядки групи — на іншому.\n"
         "Використай спільну дату й загальні примітки для всіх частин. Не дублюй рядки чи примітки, якщо частини перекриваються. Якщо на фото різні дати/таблиці або суперечливі примітки, повідом це через unparsedNotes і не об'єднуй їх навмання.\n"
         "Таблиця має стовпці: Група | № | Кого замінили | Предмет | Викладач | Ауд.\n"
+        "Фото може бути фрагментом без шапки. Включай також рядки іспитів і консультацій.\n"
         + rows_rule +
         "У notes перепиши дослівно кожен рядок тексту НАД таблицею (крім назви 'Заміни в розкладі ...' та чергового викладача).\n"
         "У headerWeekType вкажи numerator/denominator за словом чисельник/знаменник у шапці або null.\n\n"
@@ -515,7 +532,6 @@ async def recognize_replacements_from_images(images: list[bytes], group_name: st
         now_dt = datetime.now(ZoneInfo(config.TIMEZONE)).date()
         next_work_date = (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    from queue_bot.services import schedule
     schedule_data = schedule.read_schedule(conn)
     result = await _ask_ai(images, group_name, next_work_date, allow_empty)
 

@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from queue_bot import config
 from queue_bot.services import recognition
+from queue_bot.services.errors import BotError
 
 
 @pytest.mark.asyncio
@@ -154,6 +155,21 @@ def test_enlarge_upscales_small_screenshots_only():
     assert recognition.enlarge(b'not an image') == b'not an image'
 
 
+@pytest.mark.parametrize('start, pair', [
+    ('8:30', 1), ('08:30', 1), ('10:00', 2), ('11:50', 3), ('13:20', 4), ('14:50', 5),
+])
+def test_recognition_uses_timetable_start_times(start, pair):
+    assert recognition.lesson_pairs(start) == [pair]
+    assert recognition.normalize_lesson_pair(5, start) == pair
+
+
+def test_recognition_rejects_time_outside_timetable():
+    with pytest.raises(BotError, match='09:00'):
+        recognition.lesson_pairs('09:00')
+    with pytest.raises(BotError, match='09:00'):
+        recognition.normalize_lesson_pair(1, '09:00')
+
+
 @pytest.mark.asyncio
 async def test_nvidia_copies_whole_table_and_code_picks_group_and_date(monkeypatch):
     import json
@@ -162,9 +178,9 @@ async def test_nvidia_copies_whole_table_and_code_picks_group_and_date(monkeypat
     monkeypatch.setattr(config, 'RECOGNITION_MAX_TOKENS', 900)  # an old explicit limit must not shrink the reply
     answer = {'dateText': 'Заміни в розкладі 17 листопада 2026 р. Вівторок – чисельник', 'date': '2026-10-17',
               'confidence': 0.95, 'scheduleOverrides': [], 'unparsedNotes': [], 'notes': [], 'tableReadable': True,
-              'rows': [['КІ-231', '1-2', '', 'Немає пари', '', ''],
+              'rows': [['КІ-231', '8:30', '', 'Філософія екзамен', 'Багас', '147'],
                        ['ПІ-231', '3-4', '', 'Машинне\nнавчання', 'Барабаш', '234'],
-                       ['', '5-6', 'Барабаш', 'Архітектура', 'Ковальчук', '232']]}
+                       ['', '11:50', '', 'Філософія екзамен', 'Багас', '143']]}
     response = MagicMock(status=200)
     response.json = AsyncMock(return_value={'choices': [{'message': {'content': json.dumps(answer, ensure_ascii=False)}}]})
     response_context = MagicMock()
@@ -176,7 +192,11 @@ async def test_nvidia_copies_whole_table_and_code_picks_group_and_date(monkeypat
     monkeypatch.setattr(recognition.aiohttp, 'ClientSession', lambda: session_context)
     result = await recognition.recognize_replacements_from_images([b'offline-test'], 'ПІ-231', None, allow_empty=True)
     assert result['date'] == '2026-11-17'
-    assert [(r['lesson_number'], r['new_subject']) for r in result['replacements']] == [(2, 'Машинне навчання'), (3, 'Архітектура')]
+    assert [(r['lesson_number'], r['new_subject']) for r in result['replacements']] == [
+        (2, 'Машинне навчання'), (3, 'Філософія екзамен'),
+    ]
+    exam = result['replacements'][1]
+    assert (exam['teacher'], exam['room']) == ('Багас Л.М.', '143')
     sent = session.post.call_args.kwargs['json']
     assert sent['max_tokens'] == 4096
     assert 'ВСЮ таблицю' in sent['messages'][0]['content'][0]['text']
