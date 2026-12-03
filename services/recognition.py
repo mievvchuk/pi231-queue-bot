@@ -5,6 +5,7 @@ import re
 import aiohttp
 
 import config
+from services import replacements, schedule
 from services.errors import BotError
 
 log = logging.getLogger(__name__)
@@ -43,8 +44,16 @@ def normalize_lesson_pair(raw_num, lessons_str: str = "") -> int:
 
 
 def normalize_lesson_pairs(raw_num, lessons_str: str = "") -> list[int]:
-    """Розгортає діапазони уроків, зокрема 7–10 → [4, 5]."""
+    """Перетворює діапазон уроків або час початку на номери пар."""
     text = str(lessons_str or raw_num or "").strip()
+    if re.fullmatch(r"\d{1,2}\s*:\s*\d{2}", text):
+        hour, minute = (int(part) for part in text.split(":"))
+        start_time = f"{hour:02d}:{minute:02d}"
+        for pair, (start, _) in schedule.PAIR_TIMES.items():
+            if start == start_time:
+                return [pair]
+        raise BotError(f"Час {start_time} не збігається з початком жодної пари в розкладі дзвінків.")
+
     ranges = re.findall(r"(?<!\d)(\d{1,2})\s*[-–—−]\s*(\d{1,2})(?!\d)", text)
     pairs = set()
     for start, end in ranges:
@@ -127,8 +136,10 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
         next_work_date = (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
 
     b64_image = base64.b64encode(image_bytes).decode("utf-8")
+    pair_starts = ", ".join(f"{start} → {pair} пара" for pair, (start, _) in schedule.PAIR_TIMES.items())
     prompt = (
         f"Проаналізуй фотографію таблиці замін занять для групи '{group_name}'.\n"
+        "Фото може бути фрагментом таблиці без шапки. Включай також іспити та консультації.\n"
         "Знайди рядок, де в стовпчику 'Група' вказано саме цю групу (або схоже написання: ПІ-231, ПI-231, PI-231).\n\n"
         "Враховуй спільні рядки «ПІ-231,232»: вони стосуються обох груп. КІ-231 та інші спеціальності — інші групи.\n"
         "Об'єднана комірка групи поширюється на всі рядки до її нижньої межі: порожня комірка під ПІ-231 може бути продовженням цієї групи.\n"
@@ -136,7 +147,10 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
         "Прізвище відсутнього викладача (наприклад Щуцький) НЕ є oldSubject і НЕ є викладачем заміни.\n"
         "oldSubject заповнюй лише якщо на фото явно вказано попередній ПРЕДМЕТ; інакше null — його підставить бот із базового розкладу.\n"
         "ДУЖЕ ВАЖЛИВО щодо номерів пар:\n"
-        "У стовпчику '№' зазначено номери уроків:\n"
+        "У стовпчику '№' можуть бути і діапазони уроків, і час початку (наприклад 11:50).\n"
+        f"Для часу початку користуйся розкладом дзвінків: {pair_starts}.\n"
+        "Якщо час не збігається з розкладом дзвінків, запиши lessonNumber: null.\n"
+        "Діапазони уроків перетворюй так:\n"
         "- 1-2 це 1 пара (lessonNumber = 1)\n"
         "- 3-4 це 2 пара (lessonNumber = 2)\n"
         "- 5-6 це 3 пара (lessonNumber = 3)\n"
@@ -145,8 +159,8 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
         "Збери ВСІ заміни групи до 5 пари включно: перевір усі рядки, продовження та об'єднані комірки.\n"
         "Якщо предмет займає кілька пар (наприклад 7-10), створи окремі записи для 4 та 5 пари з тими самими предметом, викладачем і аудиторією.\n"
         "Не пропускай 9-10 уроки, навіть якщо 5 пари немає в базовому розкладі.\n"
-        "У полі 'lessonNumber' записуй саме НОМЕР ПАРИ (1, 2, 3, 4, 5).\n"
-        "У полі 'lessons' записуй текст зі стовпчика № (наприклад '5-6').\n"
+        "У полі 'lessonNumber' записуй номер пари (1–5), якщо його вдалося визначити.\n"
+        "У полі 'lessons' скопіюй вихідний текст зі стовпчика № без перетворення (наприклад '5-6' або '11:50').\n"
         "У полі 'newSubject' записуй назву предмета (стовпчик 'Предмет'). Скорочення розшифруй (наприклад ЛМВ -> Людино-машинна взаємодія).\n"
         f"Визнач дату з шапки таблиці у форматі YYYY-MM-DD (наприклад '16 жовтня 2026' -> '2026-10-16').\n"
         f"Якщо дату важко розібрати або вона відсутня, за замовчуванням це наступний робочий день: {next_work_date}.\n\n"
@@ -226,7 +240,6 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
         raise BotError("Низька впевненість розпізнавання. Будь ласка, надішліть більш чітке або рівне фото.")
 
     raw_replacements = result.get("replacements", [])
-    from services import replacements, schedule
     schedule_data = schedule.load_schedule_data(conn)
     current_group = group_name
     filtered = []
