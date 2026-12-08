@@ -132,6 +132,9 @@ test('launch links require registration and ignore arbitrary feature names and o
   context.location={search:'?poll=12'};
   await app.openInitialFeature();
   assert.deepEqual(calls,[]);
+  context.location={search:''};
+  await app.openInitialFeature();
+  assert.deepEqual(calls,[]);
 });
 const schedule = (date) => ({
   date,
@@ -405,7 +408,7 @@ test('bottom navigation exposes the main destinations for each role', () => {
   const opened = [];
   const {app} = setup(true, {open: key => opened.push(key)});
   const tabs = () => app.design.navigation().querySelector('.bottom-nav').querySelectorAll('[data-page]');
-  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['queues', 'schedule', 'journal', 'more']);
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['home', 'queues', 'schedule', 'journal', 'more']);
   tabs().find(node => node.dataset.page === 'journal').listeners.click();
   assert.deepEqual(opened, ['journal']);
 
@@ -582,23 +585,26 @@ test('fallback queue search combines type and personal filters without losing th
   const list=()=>allNodes(root).find(n=>['subject-list','queue-list'].includes(n.className));
   const input=()=>allNodes(root).find(n=>n.tag==='input'&&n.attrs.type==='search');
   const results=()=>list().children.filter(n=>n.tag==='button');
-  const typeButton=label=>allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
+  const selectType=label=>{
+    const button=allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
+    button.listeners.click();
+    assert.ok(allNodes(root).some(n=>n.tag==='button'&&n.textContent===label&&n.attrs['aria-pressed']==='true'));
+  };
   const scopeButton=label=>allNodes(allNodes(root).find(n=>(n.className||'').split(' ').includes('queue-filters')))
     .find(n=>n.tag==='button'&&n.textContent.trim().startsWith(label));
   const search=value=>{const field=input(),before=renders;field.value=value;field.listeners.input();assert.equal(input(),field);assert.equal(renders,before);};
   assert.equal(results().length,4);
   search('  кПз  ');
   assert.equal(results().length,2);
-  typeButton('Консультації').listeners.click();
+  selectType('Консультації');
   assert.equal(input().value,'  кПз  ');
-  assert.equal(typeButton('Консультації').attrs['aria-pressed'],'true');
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('Консультація'));
   scopeButton('Мої').listeners.click();
   assert.equal(results().length,0);
   assert.ok(list().textContent.includes('Нічого не знайдено'));
   assert.ok(root.textContent.includes('Знайдено: 0'));
-  typeButton('Звичайні пари').listeners.click();
+  selectType('Звичайні пари');
   assert.equal(results().length,1);
   assert.equal(app.S.queueFilter,'mine');
   search(' КОНДРАТЮК ');
@@ -607,7 +613,7 @@ test('fallback queue search combines type and personal filters without losing th
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('ЛМВ'));
   assert.ok(!list().textContent.includes('Курсова'));
-  typeButton('Усі типи').listeners.click();
+  selectType('Усі типи');
   assert.equal(results().length,2);
   search('');
   assert.equal(results().length,4);

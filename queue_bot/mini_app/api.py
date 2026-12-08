@@ -3,7 +3,7 @@ import html
 import logging
 import json
 from contextlib import suppress
-from datetime import date
+from datetime import date, datetime
 
 from aiohttp import web
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -170,23 +170,29 @@ async def guard(request, handler):
 
 async def bootstrap(request):
     ctx, uid = request[REQ_CONTEXT], request[REQ_UID]
+    now = datetime.now(schedule.UK_TZ)
+    today = now.date()
     sessions = queues.list_sessions(ctx['conn'], ('open', 'closed'))
     if request[REQ_USER] is None:
-        return web.json_response({'me': {'name': None, 'is_registered': False, 'is_admin': False, 'is_owner': False}, 'queues': [], 'swaps': [], 'today': schedule.get_current_date().isoformat()})
+        return web.json_response({'me': {'name': None, 'is_registered': False, 'is_admin': False, 'is_owner': False}, 'queues': [], 'swaps': [], 'today': today.isoformat()})
     if not request[REQ_ADMIN]:
         from queue_bot.services.subgroups import filter_sessions
         sessions = filter_sessions(ctx['conn'], uid, sessions)
     try:
-        next_lesson = schedule.get_upcoming_lesson(ctx['conn'], schedule.read_schedule(ctx['conn']))
+        schedule_data = schedule.read_schedule(ctx['conn'])
+        lessons, _ = schedule.get_actual_schedule(ctx['conn'], schedule_data, today, config.STUDENT_GROUP, now=now)
+        today_slots = [slot for slot in schedule.get_day_slots(lessons) if slot['lessons']]
+        next_lesson = schedule.get_upcoming_lesson(ctx['conn'], schedule_data, now=now, today_lessons=lessons)
     except (ValueError, TypeError, KeyError, AttributeError):
         # A malformed imported timetable must not make personal queues unusable.
         log.warning('Upcoming lesson unavailable: invalid schedule format')
         next_lesson = None
+        today_slots = None
     pair_plans = schedule.read_queue_pair_plans(ctx['conn']) if sessions else {}
     return web.json_response({'me': {'name': request[REQ_USER]['full_name'], 'is_registered': True, 'is_admin': admins.is_admin(ctx['conn'], uid), 'is_owner': admins.is_owner(ctx['conn'], uid)},
         'queues': [queue_view(ctx['conn'], ctx['subjects'], row, uid, pair_plans=pair_plans) for row in sessions],
-        'swaps': swap_views(ctx['conn'], uid), 'outgoing_swaps': swap_views(ctx['conn'], uid, outgoing=True), 'today': schedule.get_current_date().isoformat(),
-        'next_lesson': next_lesson})
+        'swaps': swap_views(ctx['conn'], uid), 'outgoing_swaps': swap_views(ctx['conn'], uid, outgoing=True), 'today': today.isoformat(),
+        'next_lesson': next_lesson, 'today_slots': today_slots})
 
 
 async def detail(request):

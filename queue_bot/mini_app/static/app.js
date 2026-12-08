@@ -4,7 +4,7 @@
     initData = tg?.initData || "",
     root = document.getElementById("app");
   const S = {
-    tab: "queues",
+    tab: "home",
     queueFilter: 'all',
     queueTypeFilter: 'all',
     search: '',
@@ -494,7 +494,10 @@
     const html=document.documentElement;
     html.dataset.theme=value; html.dataset.accent=presentation.accent;
     html.style.colorScheme=value; html.classList.toggle('reduce-motion',presentation.reduced);
-    const color=value==='dark'?'#111410':'#f4f5f0';
+    const themeButton=root.querySelector?.('.prototype-theme');
+    themeButton?.setAttribute('aria-label',value==='dark'?'Увімкнути світлу тему':'Увімкнути темну тему');
+    themeButton?.setAttribute('aria-pressed',String(value==='dark'));
+    const color=value==='dark'?'#11130f':'#f4f5f1';
     document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content',color);
     try {tg?.setHeaderColor?.(color);tg?.setBackgroundColor?.(color);}catch(_){}
     return value;
@@ -602,6 +605,14 @@
     window.scrollTo(0, 0);
     if (tab === "schedule") loadSchedule();
     else load();
+  }
+  function goBack() {
+    if (S.busy) return;
+    if (document.getElementById("sheet")) {
+      closeSheet();
+      return;
+    }
+    if (S.queue || S.feature) navigate(S.tab);
   }
   function topbar() {
     if(design) return design.topbar();
@@ -1193,8 +1204,10 @@
   }
   function closeSheet() {
     const panel=document.getElementById("sheet");
-    panel?.querySelectorAll?.('video')?.forEach(video=>video.pause());
-    panel?.remove();
+    if (!panel) return;
+    panel.querySelectorAll('video').forEach(video=>video.pause());
+    panel.remove();
+    if (!S.queue && !S.feature) tg?.BackButton?.hide();
   }
   function sheet(title, description) {
     closeSheet();
@@ -1226,6 +1239,7 @@
       if (event.target === overlay && !S.busy) closeSheet();
     });
     document.body.append(overlay);
+    tg?.BackButton?.show();
     requestAnimationFrame(() => panel.querySelector("input,button")?.focus());
     return panel;
   }
@@ -1569,9 +1583,35 @@
     );
   }
   function tomorrow() {
-    const next = new Date(S.data.today + "T12:00:00Z");
-    next.setUTCDate(next.getUTCDate() + 1);
-    return next.toISOString().slice(0, 10);
+    return shiftDate(S.data.today, 1);
+  }
+  function shiftDate(value, days) {
+    const date = new Date(value + "T12:00:00Z");
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+  function scheduleDates(input) {
+    const value = S.scheduleDate || S.data.today;
+    const weekday = new Date(value + "T12:00:00Z").getUTCDay();
+    const monday = shiftDate(value, -((weekday + 6) % 7));
+    const week = S.scheduleView === "week";
+    const jump = offset => week ? loadWeek(shiftDate(value, offset * 7)) : loadSchedule(shiftDate(value, offset));
+    return el("div", { class: "schedule-dates" },
+      el("div", { class: "schedule-date-row" },
+        el("button", { type: "button", class: "icon-button", "aria-label": week ? "Попередній тиждень" : "Попередній день", onclick: () => jump(-1) }, icon("back")),
+        el("label", { class: "date-control" }, icon("schedule"), input),
+        el("button", { type: "button", class: "icon-button schedule-next", "aria-label": week ? "Наступний тиждень" : "Наступний день", onclick: () => jump(1) }, icon("back")),
+      ),
+      el("div", { class: "schedule-week-strip", role: "group", "aria-label": "Дні тижня" },
+        ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"].map((label, index) => {
+          const date = shiftDate(monday, index);
+          const pressed = !week && date === value;
+          const dayName = new Date(date + "T12:00:00Z").toLocaleDateString("uk-UA", {weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Kyiv"});
+          return el("button", {type:"button", class:pressed?"active":"", "aria-pressed":String(pressed),
+            "aria-label":dayName, onclick:()=>loadSchedule(date)}, small(label), el("strong",{},Number(date.slice(-2))));
+        }),
+      ),
+    );
   }
   function schedulePage() {
     const data =
@@ -1620,15 +1660,15 @@
     });
     return el(
       "main",
-      {},
+      design ? {class:"schedule-screen"} : {},
       el(
         "div",
         { class: "page-title" },
-        small("ТВІЙ НАВЧАЛЬНИЙ ДЕНЬ"),
+        design ? null : small("ТВІЙ НАВЧАЛЬНИЙ ДЕНЬ"),
         el("h1", {}, "Розклад"),
       ),
-      el("label", { class: "date-control" }, icon("schedule"), input),
       segmentContainer,
+      design ? scheduleDates(input) : el("label", {class:"date-control"}, icon("schedule"), input),
       data?.source_day
         ? el(
             "p",
@@ -2167,7 +2207,9 @@
       );
     installPressOptics(root);
     if (tg?.BackButton) {
-      S.queue || S.feature ? tg.BackButton.show() : tg.BackButton.hide();
+      S.queue || S.feature || document.getElementById("sheet")
+        ? tg.BackButton.show()
+        : tg.BackButton.hide();
     }
   }
   features = window.createPI231Features?.({
@@ -2193,8 +2235,8 @@
     enrichStudents,
     pairPlanText,
   });
-  design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue,
-    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance,
+  design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
+    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance, toggleTheme,
     mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, installCard, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
   async function openInitialFeature() {
@@ -2209,7 +2251,7 @@
     if(!S.data?.me.is_registered||S.busy)return;
     const params=new URLSearchParams(location.search);
     if(params.get('page')==='journal')void openInitialFeature();
-    else navigate(isAdmin() ? 'admin' : 'queues');
+    else navigate(isAdmin() ? 'admin' : 'home');
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !S.busy) closeSheet();
@@ -2218,26 +2260,24 @@
   window.setInterval(() => {
     if(document.visibilityState === 'visible' && S.queue && !S.busy && !S.loading && !document.querySelector('.sheet')) void load();
   }, 15000);
-  window.setInterval(() => {
-    if (document.visibilityState === 'visible' && S.tab === 'schedule' && !S.busy && !S.loading && !document.querySelector('.sheet')) void refreshSchedule();
-  }, 60000);
+  function refreshVisibleSchedule() {
+    if (document.visibilityState === 'visible' && S.tab === 'schedule' &&
+        !S.feature && !S.queue && !S.busy && !S.loading && !document.getElementById('sheet')) {
+      void refreshSchedule();
+    }
+  }
+  window.setInterval(refreshVisibleSchedule, 60000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     features?.tick?.();
     if (S.busy || S.loading || document.querySelector('.sheet')) return;
-    if (S.queue || (!S.feature && ['admin', 'queues'].includes(S.tab))) {
+    if (S.queue || (!S.feature && ['home', 'admin', 'queues'].includes(S.tab))) {
       if (S.data) void load();
-    } else if (S.tab === 'schedule' && !S.feature) void refreshSchedule();
+    } else refreshVisibleSchedule();
   });
   theme();
   tg?.onEvent?.("themeChanged", theme);
-  tg?.BackButton?.onClick(() => {
-    if (!S.busy) {
-      S.queue = null;
-      S.feature = null;
-      navigate(S.tab === "more" ? "more" : isAdmin() ? "admin" : "queues");
-    }
-  });
+  tg?.BackButton?.onClick(goBack);
   tg?.ready();
   tg?.expand();
   render();

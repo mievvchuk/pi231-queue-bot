@@ -11,12 +11,11 @@ window.createPI231Design = function (H) {
   const ownQueues = () => S.data.queues.filter(q=>q.my_position != null);
   const initials = name => (name||'ПІ').split(' ').filter(Boolean).map(x=>x[0]).slice(0,2).join('');
   const subjectIcon = name => /машин/i.test(name)?'cpu':/інтернет/i.test(name)?'globe2':/курсов/i.test(name)?'mortarboard':/людин|людон/i.test(name)?'person-workspace':'code-slash';
-  const avatar = name => el('button', {type: 'button', class: 'avatar-button',
-    'aria-label': 'Профіль', onclick: () => go('profile')}, avatarFace('me', initials(name)));
   const studentTabs = [
+    ['home', 'Головна', 'house'],
     ['queues', 'Черги', 'people'],
     ['schedule', 'Розклад', 'calendar3'],
-    ['journal', 'Оцінки', 'journal-bookmark'],
+    ['journal', 'Мої оцінки', 'journal-bookmark'],
     ['more', 'Ще', 'three-dots'],
   ];
   const adminTabs = [
@@ -58,16 +57,14 @@ window.createPI231Design = function (H) {
     });
     return nav;
   }
-  function topbar() {
-    const admin = isAdmin();
-    return el('header', {class: 'mobile-top'},
-      btn([el('span', {class: 'brand-mark'}, avatarFace('bot', 'ПІ')), el('strong', {}, 'ПІ-231')],
-        () => go(queueTab()), 'brand-mini'),
-      el('div', {},
-        S.data.me.is_admin ? el('button', {type: 'button', class: 'button secondary mobile-mode-switch',
-          'aria-label': admin ? 'Режим студента' : 'Режим адміністратора', onclick: switchMode},
-          glyph('arrow-left-right'), admin ? 'Адміністратор' : 'Студент') : null,
-        avatar(S.data.me.name)));
+  function topbar(){
+    const dark=document.documentElement?.dataset.theme==='dark';
+    const home=!isAdmin() && S.tab==='home' && !S.feature && !S.queue;
+    return el('header',{class:'mobile-top'+(isAdmin()?' admin-top':'')},
+      btn([el('span',{class:'brand-mark'},avatarFace('bot','ПІ')),el('span',{class:'header-brand'},
+        el('strong',{},home?'Навчальний день':'ПІ–231'),small(isAdmin()?'Режим адміністратора':home?'ПІ–231':'Навчальна група'))],()=>go(isAdmin()?'admin':'home'),'brand-mini'),
+      el('div',{},S.data.me.is_admin?el('button',{type:'button',class:'button secondary mobile-mode-switch','aria-label':isAdmin()?'Режим студента':'Режим адміністратора',onclick:switchMode},isAdmin()?'До студента':'До адміна'):null,
+        el('button',{type:'button',class:'icon-button prototype-theme','aria-label':dark?'Увімкнути світлу тему':'Увімкнути темну тему','aria-pressed':String(dark),onclick:H.toggleTheme},glyph('sun'),glyph('moon'))));
   }
   function morePage() {
     const common = [
@@ -95,34 +92,67 @@ window.createPI231Design = function (H) {
       isAdmin() ? list('Керування групою', management) : null,
       list('Профіль і допомога', common));
   }
+  const unique = values => [...new Set(values.filter(Boolean))];
+  const lessonNames = lessons => unique(lessons.map(item=>item.subject)).join(' / ');
+  const lessonRooms = lessons => unique(lessons.flatMap(item=>item.teachers_raw?.length
+    ? item.teachers_raw.map(teacher=>teacher.room) : [item.room]));
+  const cancelledLesson = name => /^(немає пари|нема пари|пари немає|скасовано|немає заняття)[.!]?$/iu.test((name||'').trim());
   function homePage(){
     const lesson=S.data.next_lesson, own=ownQueues(), primary=own[0];
-    const names=[...new Set(lesson?.lessons.map(l=>l.subject)||[])];
-    const rooms=[...new Set(lesson?.lessons.flatMap(l=>l.teachers_raw?.map(t=>t.room).filter(Boolean)||[l.room].filter(Boolean))||[])];
-    const pair=lesson?.pair || lesson?.number || ({'08:30':1,'10:00':2,'11:50':3,'13:20':4,'14:50':5})[lesson?.startTime];
-    const date=new Date(S.data.today+'T12:00:00Z').toLocaleDateString('uk-UA',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Kyiv'});
-    const quick=(name,title,description,action)=>btn([el('span',{},glyph(name)),el('strong',{},title),el('small',{},description)],action,'quick-action');
-    return el('main',{class:'make-home page'},heading(date,'Привіт, '+S.data.me.name.split(' ').slice(0,2).join(' '),avatar(S.data.me.name)),
-      card('hero-card',el('div',{class:'hero-copy'},badge([el('span',{class:'live-dot'}),lesson?(lesson.ongoing?'Зараз':'Найближча пара'):'Твій навчальний день'],'accent'),el('h2',{},lesson?names.join(' / '):'Переглянь свій розклад'),el('p',{},glyph('geo-alt'),rooms.length?' ауд. '+rooms.join(' / '):' ПІ-231 · розклад і заміни'),el('div',{class:'hero-time'},el('strong',{},lesson?.startTime||'—'),el('span',{},lesson?[lesson.date!==S.data.today?new Date(lesson.date+'T12:00:00Z').toLocaleDateString('uk-UA',{day:'numeric',month:'long'}):'Сьогодні',lesson.startTime+'–'+lesson.endTime].join(' · '):'Актуальні заняття у вкладці «Розклад»'))),el('div',{class:'hero-orbit'},el('span',{},pair||'—'),el('small',{},'пара'))),
-      el('div',{class:'section-heading'},el('div',{},el('p',{class:'eyebrow'},'Твій запис'),el('h2',{},'Наступна черга')),primary?button(['Деталі ',glyph('arrow-right')],()=>openQueue(primary.id),'ghost'):null),
-      primary?btn([el('div',{class:'position-number'},el('small',{},'місце'),el('strong',{},String(primary.my_position).padStart(2,'0'))),el('div',{class:'position-info'},el('div',{},primary.status==='archived'?badge('Архівна черга','neutral'):null,el('h3',{},primary.subject),el('p',{},labText({labs:primary.my_labs,planned_minutes:primary.my_planned_minutes})||(consultation(primary)?'Консультація':primary.teacher))),glyph('chevron-right'))],()=>openQueue(primary.id),'card position-card'):card('empty-state',glyph('people'),el('h3',{},'Ти ще не в черзі'),small('Обери предмет і зручне місце.')),
-      el('div',{class:'quick-grid'},quick('person-plus','Стати в чергу',S.data.queues.filter(q=>q.status==='open').length+' відкритих',()=>go('queues')),quick('calendar3','Розклад','Пари й заміни',()=>go('schedule')),quick('arrow-left-right','Обміни',S.data.swaps.length+' запитів',()=>go('swaps'))),
+    const rooms=lessonRooms(lesson?.lessons||[]);
+    const teachers=unique(lesson?.lessons.flatMap(item=>item.teachers_raw?.length
+      ? item.teachers_raw.map(teacher=>teacher.name) : [item.teacher])||[]);
+    const pair=lesson?.number ?? lesson?.pair;
+    const lessonDay=lesson && new Date(lesson.date+'T12:00:00Z').toLocaleDateString('uk-UA',{day:'numeric',month:'long',timeZone:'Europe/Kyiv'});
+    const openSchedule=date=>{ S.scheduleDate=date; go('schedule'); };
+    const todaySlots=S.data.today_slots;
+    return el('main',{class:'make-home page'},
+      el('h1',{class:'screen-reader-only'},'Головна'),
+      el('div',{class:'home-overview'},
+        card('home-lesson',
+          el('p',{class:'home-lesson-label'},lesson?.ongoing?'Пара триває':'Найближча пара'),
+          lesson?el('div',{class:'home-lesson-time'},el('strong',{},lesson.startTime),el('span',{},'— '+lesson.endTime)):null,
+          el('h2',{},lesson?lessonNames(lesson.lessons):'Немає запланованих пар'),
+          lesson?el('div',{class:'home-lesson-meta'},
+            el('span',{},glyph('calendar3'),lesson.date===S.data.today?'Сьогодні, '+lessonDay:lessonDay),
+            rooms.length?el('span',{},glyph('geo-alt'),'Ауд. '+rooms.join(' / ')):null):null,
+          teachers.length?el('p',{class:'home-lesson-teacher'},teachers.join(' / ')):null,
+          button('Відкрити розклад',()=>openSchedule(lesson?.date || S.data.today))),
+        el('section',{class:'home-record'},
+          el('div',{class:'section-heading'},el('h2',{},'Мій запис'),primary?queueStatus(primary):null),
+          primary?btn([
+            el('span',{class:'position-number'},el('small',{},'Ти'),el('strong',{},'№'+primary.my_position)),
+            el('span',{class:'position-info'},el('strong',{},primary.subject),
+              el('small',{},consultation(primary)?'Консультація':labText({labs:primary.my_labs,planned_minutes:primary.my_planned_minutes})||primary.teacher)),
+            glyph('chevron-right')],()=>openQueue(primary.id),'position-card')
+            :card('home-no-record',el('p',{},'У тебе ще немає записів.'),button('Знайти чергу',()=>go('queues'),'primary','people')))),
+      Array.isArray(todaySlots)?el('section',{class:'home-today'},
+        el('div',{class:'section-heading'},el('h2',{},'Сьогодні'),button('Увесь день',()=>openSchedule(S.data.today),'ghost')),
+        todaySlots.length?todaySlots.map(slot=>{
+          const room=lessonRooms(slot.lessons).join(' / ');
+          const isNext=lesson?.date===S.data.today && pair===slot.number;
+          return el('div',{class:'home-class'},el('span',{class:'home-class-number'},slot.number),
+            el('div',{},el('strong',{},lessonNames(slot.lessons)),small([slot.startTime+'–'+slot.endTime,room?'Ауд. '+room:null].filter(Boolean).join(' · '))),
+            isNext?badge(lesson.ongoing?'Триває':'Наступна','success')
+              :slot.lessons.every(item=>cancelledLesson(item.subject))?badge('Скасовано','danger')
+              :slot.lessons.some(item=>item.is_replacement)?badge('Заміна','warning'):null);
+        }):small('На сьогодні пар немає.')):null,
       own.length>1?el('section',{class:'other-records'},el('div',{class:'section-heading'},el('h2',{},'Інші записи'),small(own.length-1)),el('div',{class:'queue-list'},own.slice(1).map(queueRow))):null);
   }
-  function queueRow(queue) {
-    const own = !isAdmin() && queue.my_position != null;
-    const kind = consultation(queue) ? 'Консультація' : queue.type === 'coursework' ? 'Курсова робота' : 'Звичайна пара';
+  function queueStatus(q){
+    return badge(q.status==='open'?'Відкрито':q.status==='archived'?'Архівна черга':'Запис закрито',
+      q.status==='open'?'success':'neutral');
+  }
+  function queueRow(q){
+    const own=!isAdmin() && q.my_position!=null;
+    const kind=consultation(q)?'Консультація':q.type==='coursework'?'Курсова робота':'Звичайна пара';
     return btn([
-      own ? el('span', {class: 'queue-place'}, el('small', {}, 'Місце'), el('strong', {}, '№' + queue.my_position))
-        : el('span', {class: 'subject-icon'}, glyph(subjectIcon(queue.subject))),
-      el('span', {class: 'queue-main'},
-        el('span', {class: 'queue-name'}, queue.subject),
-        small(queue.teacher),
-        queue.pair_plan ? small(pairPlanText(queue)) : null,
-        el('span', {class: 'queue-meta'}, kind, el('span', {}, glyph('people'), ' ' + queue.count),
-          queue.status === 'archived' ? 'Архівна черга' : null)),
-      glyph('chevron-right'),
-    ], () => openQueue(queue.id), 'card queue-row' + (own ? ' queue-row-own' : ''));
+      el('span',{class:'queue-row-top'},small(kind),queueStatus(q)),
+      el('span',{class:'queue-row-subject'},el('strong',{},q.subject),small(q.teacher),
+        q.pair_plan?small(pairPlanText(q)):null),
+      el('span',{class:'queue-row-bottom'},el('span',{},glyph('people'),q.count+' у черзі'),
+        own?el('strong',{class:'queue-position'},'Місце №'+q.my_position):null,glyph('chevron-right')),
+    ],()=>openQueue(q.id),'card queue-row prototype-queue-row');
   }
   function queueSection(title, queues) {
     return el('section', {class: 'queue-section'}, el('h2', {}, title),
@@ -241,10 +271,19 @@ window.createPI231Design = function (H) {
   function profilePage(){
     const own=ownQueues(),name=S.data.me.name;
     const settings=(name,title,description,action)=>btn([el('span',{class:'subject-icon'},glyph(name)),el('div',{},el('strong',{},title),el('small',{},description)),glyph('chevron-right')],action,'');
-    return el('main',{class:'page make-profile'},heading('Telegram-профіль','Мій профіль'),card('profile-card',el('div',{class:'profile-avatar'},avatarFace('me',initials(name))),el('div',{},el('h2',{},name),el('p',{},'ПІ-231 · '+(isAdmin()?'Адміністратор':'Студент')),badge([glyph('shield-check'),' Telegram підтверджено'],'success'))),
-      el('div',{class:'profile-grid'},card('',el('p',{class:'eyebrow'},'Мої записи'),el('div',{class:'stat-row'},el('div',{},el('strong',{},own.length),el('span',{},'Активних')),el('div',{},el('strong',{},S.data.swaps.length),el('span',{},'Запитів на обмін')))),
-      card('settings-list',S.data.me.is_admin?settings('shield-check',isAdmin()?'Режим студента':'Режим адміністратора','Перемкнути режим роботи',switchMode):null,settings('question-circle','Допомога','Як користуватися застосунком',()=>go('help')),settings('palette','Оформлення','Тема, колір та анімації',appearance),settings('arrow-left-right','Обміни','Запити та повторний обмін',()=>go('swaps')),settings('phone','Встановити PWA','Додати на головний екран',async()=>toast(await window.PI231PWA?.install()||'Скористайся меню браузера → Встановити застосунок.')),settings('chat-left-text','Звернення та відповіді','Повідомити про проблему',()=>openFeature('bugs')),settings('journal-bookmark','Мої пропозиції','Предмети та викладачі',()=>openFeature('proposals')))),
-      own.length?el('div',{class:'queue-list'},own.map(queueRow)):null,
+    const group=(title,...items)=>el('section',{class:'profile-menu'},el('h2',{},title),card('settings-list',items));
+    return el('main',{class:'page make-profile'},el('header',{class:'page-header'},el('h1',{},'Профіль')),
+      card('profile-card',el('div',{class:'profile-avatar'},avatarFace('me',initials(name))),
+        el('div',{},el('h2',{},name),el('p',{},'ПІ-231 · '+(isAdmin()?'Адміністратор':'Студент')),badge([glyph('shield-check'),' Telegram підтверджено'],'success'))),
+      group('Навчання',settings('arrow-left-right','Обміни',S.data.swaps.length?'Запитів на обмін: '+S.data.swaps.length:'Запити на обмін місцями',()=>go('swaps')),
+        settings('journal-bookmark','Мої пропозиції','Предмети та викладачі',()=>openFeature('proposals'))),
+      group('Застосунок',settings('palette','Оформлення','Тема, колір та анімації',appearance),
+        settings('phone','Встановити PWA','Додати на головний екран',async()=>toast(await window.PI231PWA?.install()||'Скористайся меню браузера → Встановити застосунок.'))),
+      group('Підтримка',settings('question-circle','Допомога','Як користуватися застосунком',()=>go('help')),
+        settings('chat-left-text','Звернення та відповіді','Повідомити про проблему',()=>openFeature('bugs'))),
+      S.data.me.is_admin?card('profile-admin',el('h2',{},'Для адміністраторів'),
+        settings('shield-check',isAdmin()?'Режим студента':'Режим адміністратора','Перемкнути режим роботи',switchMode)):null,
+      own.length?el('section',{class:'profile-menu'},el('h2',{},'Мої записи'),el('div',{class:'queue-list'},own.map(queueRow))):null,
       !H.initData?button('Вийти з профілю',H.logout,'ghost','box-arrow-right'):null);
   }
   function adminPage() {
@@ -257,7 +296,7 @@ window.createPI231Design = function (H) {
   function queuePage(q,own,entries,controls,dock,otherActions){
     const chips=own?.labs?.map(n=>badge('Лаб. №'+n,'accent'))||[];
     const ownStatus=q.lesson ? (q.lesson.states[String(own?.id)] || 'Місце збережене') : 'Позиція в загальній черзі';
-    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',()=>{S.queue=null;navigate(queueTab());},'secondary','arrow-left')),
+    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',H.goBack,'secondary','arrow-left')),
       el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('teacher-card',el('span',{class:'subject-icon large'},glyph(subjectIcon(q.subject))),el('div',{},el('h3',{},q.teacher),el('p',{},consultation(q)?'Консультація':q.title||'Лабораторні роботи'),q.pair_plan ? small(pairPlanText(q)) : null),q.status==='archived'?badge('Архівна черга','neutral'):null),
         own?card('your-place',el('div',{},el('p',{class:'eyebrow'},q.lesson?'Твоє збережене місце':'Твоє місце'),el('div',{class:'big-place'},'№'+own.position),el('p',{},ownStatus),q.lesson?.people_ahead!=null ? small('Людей попереду: '+q.lesson.people_ahead) : null),el('div',{class:'lab-chips'},chips,el('span',{},own.planned_minutes?own.planned_minutes+' хв':consultation(q)?'Консультація':'')),el('div',{class:'action-row'},dock)):null,
         controls,
@@ -281,7 +320,7 @@ window.createPI231Design = function (H) {
     if(!page.classList.contains('page'))page.classList.add('legacy-page');
     if(S.feature)page.dataset.feature=S.feature;
     const title=page.querySelector('.page-title'),date=page.querySelector('.date-control');
-    if(title && date){const copy=el('div',{},...title.childNodes);title.className='page-header';title.append(copy,date);}
+    if(title && date && !page.classList.contains('schedule-screen')){const copy=el('div',{},...title.childNodes);title.className='page-header';title.append(copy,date);}
     return page;
   }
   function helpPage(){
@@ -333,7 +372,22 @@ window.createPI231Design = function (H) {
   }
   function lessonCard(slot){
     const lessons=slot.lessons||[];
-    return el('div',{class:'lesson-row '+(!lessons.length?'lesson-empty':'')},el('div',{class:'lesson-time'},el('strong',{},slot.number),el('span',{},slot.startTime+'–'+slot.endTime)),card('lesson-card',el('div',{},lessons.length?lessons.map(l=>el('div',{class:'real-lesson'},el('h3',{},l.subject),el('p',{},l.teachers_raw?.length?l.teachers_raw.map(t=>t.name+(t.room?' · ауд. '+t.room:'')).join(' / '):[l.teacher,l.room&&'ауд. '+l.room].filter(Boolean).join(' · ')),l.note?el('p',{class:'lesson-note'},l.note):null,l.is_replacement?badge('Заміна','warning'):null)):[el('h3',{},'Заняття немає'),el('p',{},'Вільний час')])));
+    const cancelled=lessons.length && lessons.every(item=>cancelledLesson(item.subject));
+    const upcoming=S.data?.next_lesson;
+    const active=upcoming?.ongoing && S.scheduleDate===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
+    const state=cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
+    return el('div',{class:'lesson-row '+(!lessons.length?'lesson-empty':state)},
+      el('div',{class:'lesson-time'},el('strong',{},slot.number),el('span',{},slot.startTime+'–'+slot.endTime)),
+      card('lesson-card',el('div',{},lessons.length?lessons.map(l=>{
+        const cancelled=cancelledLesson(l.subject);
+        const details=l.teachers_raw?.length
+          ? l.teachers_raw.map(t=>t.name+(t.room?' · ауд. '+t.room:'')).join(' / ')
+          : [l.teacher,l.room&&'ауд. '+l.room].filter(Boolean).join(' · ');
+        return el('div',{class:'real-lesson'},el('h3',{},l.subject),!cancelled&&details?el('p',{},details):null,
+          l.note?el('p',{class:'lesson-note'},l.note):null,
+          cancelled?badge('Скасовано','danger'):l.is_replacement?badge('Заміна','warning'):null,
+          active&&!cancelled?badge('Триває','success'):null);
+      }):[el('h3',{},'Заняття немає'),el('p',{},'Вільний час')])));
   }
   return {navigation,topbar,homePage,morePage,queuesPage,profilePage,adminPage,queuePage,loginPage,lessonCard,appearance,decorate,glyph,heading,card,badge,button,joinWizard,helpPage,swapsPage,tick};
 };

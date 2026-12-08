@@ -54,4 +54,28 @@ async def test_broken_optional_timetable_does_not_break_queue_bootstrap(client, 
     assert response.status == 200
     data = await response.json()
     assert data['next_lesson'] is None
+    assert data['today_slots'] is None
     assert data['me']['name'] == 'Петренко Іван'
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_today_preview_uses_actual_schedule_without_empty_slots(client, monkeypatch, conn):
+    from queue_bot.mini_app import api
+
+    class FixedTime(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now('2026-11-02', '08:00').astimezone(tz)
+
+    monkeypatch.setattr(api, 'datetime', FixedTime)
+    monkeypatch.setattr(schedule, 'read_schedule', lambda conn: {
+        'monday': [{'pair': 1, 'subject': 'Немає пари'}, {'pair': 3, 'subject': 'Базова пара'}],
+    })
+    replacements.save_replacement(conn, dict(date='2026-11-02', lesson_number=3, new_subject='Мережі', room='235'))
+    response = await client.get('/api/miniapp/bootstrap', headers=headers())
+    assert response.status == 200
+    data = await response.json()
+    assert data['today'] == data['next_lesson']['date'] == '2026-11-02'
+    assert [slot['number'] for slot in data['today_slots']] == [1, 3]
+    assert data['today_slots'][1]['lessons'] == data['next_lesson']['lessons']
+    assert data['today_slots'][1]['lessons'][0]['subject'] == 'Мережі'
