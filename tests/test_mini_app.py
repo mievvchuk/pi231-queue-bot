@@ -163,14 +163,14 @@ async def test_full_first_ten_also_offer_later_free_positions(client, conn, make
 
 
 @pytest.mark.asyncio
-async def test_consultation_and_legacy_completion_do_not_ask_labs(client, conn):
-    sid = queues.create_session(conn, 100, 7, 1)
+async def test_consultation_without_catalog_and_legacy_completion_do_not_ask_labs(client, conn):
+    sid = queues.create_session(conn, 100, 7, 1, queue_type='consultation')
     assert (await client.post(f'/api/miniapp/queues/{sid}/join', headers=headers(), json={})).status == 200
     row = queues._own_active_entry(conn, 1, sid)
     assert row['selected_labs'] is None
     assert (await client.post(f'/api/miniapp/queues/{sid}/complete', headers=headers(),
                              json={'entry_id': row['id'], 'revision': row['entry_revision']})).status == 200
-    sid = queues.create_session(conn, 100, 1, 1)
+    sid = queues.create_session(conn, 100, 1, 1, queue_type='consultation')
     queues.join_queue(conn, 1, sid)
     row = queues._own_active_entry(conn, 1, sid)
     assert (await client.post(f'/api/miniapp/queues/{sid}/complete', headers=headers(),
@@ -328,8 +328,8 @@ def test_mini_app_is_not_duplicated_in_chat_keyboards(conn, monkeypatch):
     before = [b.text for row in get_reply_menu(conn, 100).keyboard for b in row]
     monkeypatch.setattr(config, 'MINI_APP_URL', 'https://example.invalid/app/')
     after = [b.text for row in get_reply_menu(conn, 100).keyboard for b in row]
-    assert after == before == ['Черги', '📅 Розклад', 'Електронний журнал', '❓ Допомога', '🐞 Повідомити про баг', '⚡ Режим адміна']
-    assert '📱 Мініапка' not in [b.text for row in get_student_more_menu(conn, 100).keyboard for b in row]
+    assert after == before == ['Черги', '📅 Розклад', 'Електронний журнал', 'Ще', '⚡ Адмін-панель']
+    assert '📱 Мініапка' not in [b.text for row in get_student_more_menu().keyboard for b in row]
 
 
 @pytest.mark.parametrize('url', ['http://example.com/app/', 'https://user:password@example.com/app/', 'javascript:alert(1)', 'https://example.com/app/#bad'])
@@ -375,3 +375,44 @@ async def test_schedule_exposes_confirmed_empty_result_only_on_its_date(client, 
     assert result['replacement_status'] == 'У групи ПІ-231 замін немає. 📅 09.11.2026'
     other = await (await client.get('/api/miniapp/schedule?date=2026-11-10', headers=headers())).json()
     assert other['replacement_status'] is None
+
+
+@pytest.mark.asyncio
+async def test_queue_list_and_detail_include_only_public_pair_plan_fields(client, conn, monkeypatch):
+    from queue_bot.services import schedule
+    from queue_bot.services.lesson_scheduler import subject_name
+
+    lesson = queues.create_session(conn, 100, 1, 1)
+    consultation = queues.create_session(conn, 100, 1, 1, queue_type='consultation')
+    expected = {'remaining': 2, 'finish_date': '2026-12-03'}
+    monkeypatch.setattr(schedule, 'get_remaining_pairs', lambda conn: {
+        subject_name('Програмування'): {**expected, 'base_count': 3, 'saved_at': 123},
+    })
+
+    bootstrap = await (await client.get('/api/miniapp/bootstrap', headers=headers())).json()
+    by_id = {item['id']: item['pair_plan'] for item in bootstrap['queues']}
+    assert by_id == {lesson: expected, consultation: None}
+    detail = await (await client.get(f'/api/miniapp/queues/{lesson}', headers=headers())).json()
+    assert detail['pair_plan'] == expected
+
+
+@pytest.mark.asyncio
+async def test_consultation_can_select_edit_and_mark_labs(client, conn):
+    sid = queues.create_session(conn, 100, 1, 1, queue_type='consultation')
+    path = f'/api/miniapp/queues/{sid}'
+    view = await (await client.get(path, headers=headers())).json()
+    assert [lab['number'] for lab in view['labs']][:3] == [1, 2, 3]
+    assert (await client.post(path + '/join', headers=headers(), json={'labs': [1, 2], 'minutes': 81})).status == 400
+    assert (await client.post(path + '/join', headers=headers(), json={'labs': [1, 2], 'minutes': 30})).status == 200
+
+    entry = (await (await client.get(path, headers=headers())).json())['entries'][0]
+    assert (entry['labs'], entry['planned_minutes']) == ([1, 2], 30)
+    reference = {'entry_id': entry['id'], 'revision': entry['entry_revision']}
+    assert (await client.post(path + '/edit', headers=headers(),
+                              json={**reference, 'labs': [2, 3], 'minutes': 35})).status == 200
+
+    entry = (await (await client.get(path, headers=headers())).json())['entries'][0]
+    reference = {'entry_id': entry['id'], 'revision': entry['entry_revision']}
+    assert (await client.post(path + '/complete', headers=headers(), json={**reference, 'labs': [2]})).status == 200
+    entry = (await (await client.get(path, headers=headers())).json())['entries'][0]
+    assert entry['labs'] == [3] and entry['passed_labs'] == [2] and entry['position'] == 1

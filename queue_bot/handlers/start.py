@@ -13,6 +13,7 @@ from queue_bot.handlers.common import (
 )
 from queue_bot.services import admins, users
 from queue_bot.services.errors import BotError
+from queue_bot.services.subgroups import PROMPT, subgroup_keyboard
 
 router = Router()
 router.message.filter(F.chat.type == "private")
@@ -52,7 +53,7 @@ HELP_SECTIONS = {
         "• Відкрийте «Черги» ➔ «➕ Створити чергу».\n"
         "• Оберіть тип черги: «📖 Звичайна пара» або «💬 Консультація».\n"
         "• Оберіть предмет та викладача зі списку.\n"
-        "• Черга відкриється для запису всій групі."
+        "• Черги КПЗ доступні своїй підгрупі: Щуцький — 1, Кондратюк — 2. Решта черг спільні."
     ),
     "📅 Розклад та заміни": (
         "📅 <b>Розклад занять та заміни</b>\n\n"
@@ -120,8 +121,32 @@ async def register(message: Message, state: FSMContext, conn):
         message.bot, conn, new_user, username=message.from_user.username
     )
     await message.answer(
-        "✅ Реєстрацію завершено!\n\nГоловне меню. Оберіть дію на клавіатурі внизу 👇",
-        reply_markup=get_reply_menu(conn, message.from_user.id),
+        "✅ Ім’я збережено!\n\n" + PROMPT,
+        reply_markup=subgroup_keyboard(),
+    )
+
+
+@router.message(Command("subgroup"), StateFilter("*"))
+@router.message(F.text == "👥 Моя підгрупа", StateFilter("*"))
+async def choose_subgroup(message: Message, state: FSMContext, conn):
+    user = users.get_user(conn, message.from_user.id)
+    if not user:
+        raise BotError("Спочатку зареєструйтесь: /start")
+    await state.clear()
+    current = f"Ваша підгрупа: {user['subgroup']}.\n\n" if user["subgroup"] else ""
+    await message.answer(current + PROMPT, reply_markup=subgroup_keyboard())
+
+
+@router.callback_query(F.data.in_({"subgroup:1", "subgroup:2"}), StateFilter("*"))
+async def save_subgroup(callback: CallbackQuery, state: FSMContext, conn):
+    subgroup = int(callback.data.split(":")[1])
+    users.set_subgroup(conn, callback.from_user.id, subgroup)
+    await state.clear()
+    await show(callback, f"✅ Збережено: {subgroup} підгрупа.")
+    await callback.bot.send_message(
+        callback.from_user.id,
+        "Головне меню. Оберіть дію на клавіатурі внизу 👇",
+        reply_markup=get_reply_menu(conn, callback.from_user.id),
     )
 
 
@@ -137,15 +162,27 @@ async def reply_main_menu(message: Message, state: FSMContext, conn):
 
 
 async def remember_support_home(state):
+    from queue_bot.handlers.navigation import StudentNavigation
+
     current = await state.get_state() or ''
     data = await state.get_data()
-    await state.update_data(support_mode='admin' if str(current).startswith('Admin') or data.get('ui_mode') == 'admin' else 'student')
+    if current.startswith('Admin') or data.get('ui_mode') == 'admin':
+        mode = 'admin'
+    elif current == StudentNavigation.more.state:
+        mode = 'more'
+    else:
+        mode = 'student'
+    await state.update_data(support_mode=mode)
 
 
 async def return_from_support(message, state, conn):
-    from queue_bot.handlers.navigation import admin_home, student_home
-    if (await state.get_data()).get('support_mode') == 'admin':
+    from queue_bot.handlers.navigation import admin_home, student_home, student_more_section
+
+    mode = (await state.get_data()).get('support_mode')
+    if mode == 'admin':
         await admin_home(message, state, conn)
+    elif mode == 'more':
+        await student_more_section(message, state, conn)
     else:
         await student_home(message, state, conn)
 
@@ -184,7 +221,7 @@ async def open_menu(callback: CallbackQuery, state: FSMContext, conn):
 async def help_screen(callback: CallbackQuery):
     await show(
         callback,
-        "❓ <b>Довідка</b>\n\nВідкрийте «❓ Допомога» в головному меню для перегляду розділів.",
+        "❓ <b>Довідка</b>\n\nУ головному меню натисніть «Ще», а потім «❓ Допомога».",
         make_keyboard([[("Назад", "menu")]]),
     )
 

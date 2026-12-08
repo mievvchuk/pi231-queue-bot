@@ -3,6 +3,7 @@ import logging
 import re
 import time
 from contextlib import suppress
+from datetime import date
 
 from aiogram import BaseMiddleware
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
@@ -16,7 +17,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from queue_bot.services import admins, queues
+from queue_bot.services import admins, queues, schedule
 from queue_bot.services import lab_catalog
 from queue_bot.services.errors import BotError
 from queue_bot.services.lab_estimates import format_lab_details
@@ -42,6 +43,7 @@ def make_reply_keyboard(rows: list[list[str | KeyboardButton]]) -> ReplyKeyboard
 
 
 JOURNAL_TEXT = 'Електронний журнал'
+ADMIN_PANEL_TEXT = '⚡ Адмін-панель'
 
 
 def journal_web_app() -> WebAppInfo | None:
@@ -51,28 +53,18 @@ def journal_web_app() -> WebAppInfo | None:
 
 
 def get_reply_menu(conn, telegram_id: int) -> ReplyKeyboardMarkup:
-    """Main navigation; the journal text button answers with an inline Mini App launch."""
-    rows = [['Черги', '📅 Розклад'], [JOURNAL_TEXT], ['❓ Допомога', '🐞 Повідомити про баг']]
+    """Main navigation for the Telegram bot."""
+    rows = [['Черги', '📅 Розклад'], [JOURNAL_TEXT, 'Ще']]
     if admins.is_admin(conn, telegram_id):
-        rows.append(['⚡ Режим адміна'])
+        rows.append([ADMIN_PANEL_TEXT])
     return make_reply_keyboard(rows)
 
 
-def get_student_queues_menu() -> ReplyKeyboardMarkup:
-    return make_reply_keyboard([['👥 Мої черги', '📋 Усі черги'], ['➕ Створити чергу'], ['🏠 Головне меню']])
-
-
-def get_student_more_menu(conn, telegram_id: int) -> ReplyKeyboardMarkup:
-    # Compatibility for old keyboards: all actions now live on the main screen.
-    return get_reply_menu(conn, telegram_id)
-
-
-def get_schedule_reply_menu() -> ReplyKeyboardMarkup:
-    """Меню розділу «Розклад» для студентів."""
+def get_student_more_menu() -> ReplyKeyboardMarkup:
     return make_reply_keyboard([
-        ["📅 Сьогодні", "➡️ Завтра"],
-        ["🗓 Весь тиждень", "🔄 Заміни"],
-        ["🏠 Головне меню"],
+        ['👥 Моя підгрупа'],
+        ['❓ Допомога', '🐞 Повідомити про баг'],
+        ['🏠 Головне меню'],
     ])
 
 
@@ -98,7 +90,7 @@ def get_queue_actions_reply_menu(
     """Меню «Дії» залежно від статусу запису студента."""
     if is_in_queue:
         rows = [
-            ['✅ Завершити консультацію'] if consultation else ["✅ Здав", "Завершити підхід"],
+            ['✅ Завершити консультацію'] if consultation and not labs_available else ["✅ Здав", "Завершити підхід"],
             ['Присутність на парі'],
             ["🔁 Обмін і пріоритет"],
             ["🚪 Покинути чергу", "🔙 Назад до черги"],
@@ -128,25 +120,14 @@ def get_queue_swap_reply_menu(wish=None):
 
 
 def get_admin_reply_menu(is_owner: bool = True) -> ReplyKeyboardMarkup:
-    """Daily administration first; secondary tools are grouped separately."""
-    return make_reply_keyboard([
-        ['📋 Черги та студенти', '📅 Розклад і заміни'],
-        [JOURNAL_TEXT],
-        ['❓ Допомога', '🐞 Повідомити про баг'],
-        ['👤 Режим студента'],
-        ['Ще для адміна'],
-    ])
-
-
-def get_admin_more_menu(is_owner: bool = True) -> ReplyKeyboardMarkup:
     rows = [
-        ["🗳 Опитування"],
+        ['📋 Черги', '📅 Розклад і заміни'],
+        [JOURNAL_TEXT, '👥 Список групи'],
     ]
     if is_owner:
-        rows.append(["👥 Список групи", "⚙️ Налаштування"])
+        rows.extend([['🗳 Опитування', '⚙️ Налаштування'], ['🏠 Головне меню']])
     else:
-        rows.append(["👥 Список групи"])
-    rows.append(['🔙 В адмін-панель'])
+        rows.append(['🗳 Опитування', '🏠 Головне меню'])
     return make_reply_keyboard(rows)
 
 
@@ -162,9 +143,9 @@ def get_admin_polls_menu() -> ReplyKeyboardMarkup:
 def get_admin_schedule_menu() -> ReplyKeyboardMarkup:
     """Вкладене меню адміна: Розклад і заміни."""
     return make_reply_keyboard([
-        ["🔄 Активні заміни"],
+        ["🔄 Активні заміни", "📸 Заміни з фото"],
         ["🏢 Робоча субота"],
-        ["📥 Отримати schedule.json", "📤 Завантажити розклад"],
+        ["✏️ Редагувати розклад"],
         ["🔙 В адмін-панель"],
     ])
 
@@ -191,9 +172,8 @@ def get_user_card_menu(is_blocked: bool) -> ReplyKeyboardMarkup:
 def get_admin_queues_menu() -> ReplyKeyboardMarkup:
     """Вкладене меню адміна: Черги та студенти в чергах (об'єднане меню без плутанини)."""
     return make_reply_keyboard([
-        ["👀 Активні черги", "➕ Створити чергу"],
-        ["📝 Додати студента", "🔢 Змінити порядок"],
-        ["📚 Предмети та викладачі", "🔙 В адмін-панель"],
+        ["➕ Створити чергу", "📚 Предмети та викладачі"],
+        ["🔙 В адмін-панель"],
     ])
 
 
@@ -201,17 +181,14 @@ def get_admin_subjects_menu(is_owner: bool = False) -> ReplyKeyboardMarkup:
     """Меню керування предметами та викладачами."""
     rows = [
         ["👨‍🏫 Додати викладача", "➕ Додати предмет"],
+        ["📅 Внести залишок пар"],
+        ["🧪 Лабораторні"],
     ]
     if is_owner:
         rows.append(["✏️ Перейменувати предмет", "🗑 Відкріпити викладача"])
         rows.append(["🗑 Видалити предмет"])
     rows.append(["🔙 Назад до черг"])
     return make_reply_keyboard(rows)
-
-
-def get_admin_students_menu() -> ReplyKeyboardMarkup:
-    """Зворотна сумісність: повертає єдине меню керування чергами та студентами."""
-    return get_admin_queues_menu()
 
 
 def get_admin_settings_menu(is_maintenance: bool = False) -> ReplyKeyboardMarkup:
@@ -427,6 +404,8 @@ def format_category_queues_overview(
 
     lines = [f"{title}\n"]
 
+    plans = schedule.read_queue_pair_plans(conn)
+
     if category == "coursework":
         lines.append("Список черг за керівниками:")
         for s in sessions:
@@ -443,6 +422,8 @@ def format_category_queues_overview(
             count = len(entries)
             status_suffix = " · архів" if s["status"] == "archived" else ""
             lines.append(f"• <b>{html.escape(sub)}</b>\n  👨‍🏫 {html.escape(teacher)} — у черзі: <b>{count}</b>{status_suffix}")
+            if summary := format_queue_pair_plan(s, sub, plans):
+                lines.append(f"  {summary}")
         lines.append("\nОберіть чергу на кнопках внизу 👇")
 
     return "\n".join(lines)
@@ -464,6 +445,7 @@ def format_queues_overview(conn, sessions: list, subjects: list[dict], title: st
 
     lines = [f"📋 <b>{title} групи ПІ-231</b>\n"]
 
+    plans = schedule.read_queue_pair_plans(conn)
     if lessons:
         lines.append("📖 <b>Звичайні пари:</b>")
         for s in lessons:
@@ -472,6 +454,8 @@ def format_queues_overview(conn, sessions: list, subjects: list[dict], title: st
             count = len(entries)
             status_suffix = " · архів" if s["status"] == "archived" else ""
             lines.append(f"• <b>{html.escape(sub)}</b>\n  👨‍🏫 {html.escape(teacher)} — у черзі: <b>{count}</b>{status_suffix}")
+            if summary := format_queue_pair_plan(s, sub, plans):
+                lines.append(f"  {summary}")
         lines.append("")
 
     if consultations:
@@ -494,6 +478,7 @@ def format_my_queues_overview(conn, sessions: list, subjects: list[dict], telegr
         return "Ви ще не записані в жодну чергу."
 
     lines = ["👥 <b>Ваші черги</b>\n"]
+    plans = schedule.read_queue_pair_plans(conn)
     for s in sessions:
         sub, teacher = session_names(subjects, s)
         my_pos = queues.get_user_position(conn, telegram_id, s["id"])
@@ -506,6 +491,8 @@ def format_my_queues_overview(conn, sessions: list, subjects: list[dict], telegr
             f"• <b>{html.escape(sub)}</b>{type_badge}\n"
             f"  👨‍🏫 {html.escape(teacher)} — 📍 Ваше місце: <b>{my_pos}</b> з {total}{status_suffix}"
         )
+        if summary := format_queue_pair_plan(s, sub, plans):
+            lines.append(f"  {summary}")
     lines.append("\nОберіть чергу на кнопках внизу 👇")
     return "\n".join(lines)
 
@@ -600,8 +587,55 @@ def queue_label(subjects: list[dict], session) -> str:
     return f"{subject} — {teacher}{type_badge}{lock}"
 
 
-def format_queue(subjects: list[dict], session, entries, my_telegram_id: int | None = None, show_id: bool = False, *, lesson=None) -> str:
+def queue_button_label(subjects: list[dict], session) -> str:
+    """Keep the type and teacher visible on narrow Telegram buttons."""
+    from queue_bot.services.lesson_scheduler import subject_name
+    from queue_bot.services.subgroups import queue_subgroup
+
+    subject, teacher = session_names(subjects, session)
+    short_names = {
+        subject_name('Програмування в Інтернет'): 'ПІ',
+        subject_name('Людино-машинна взаємодія'): 'ЛМВ',
+        subject_name('Машинне навчання'): 'МН',
+        subject_name('Архітектура та проєкт ПЗ'): 'АТПЗ',
+        subject_name('Конструювання програмного забезпечення'): 'КПЗ',
+        subject_name('Проєкт інтерфейсів користувача ПС'): 'ПІКПС',
+        subject_name('Курсова робота з КПЗ'): 'Курсова КПЗ',
+    }
+    short = short_names.get(subject_name(subject), subject)
+    if len(short) > 18:
+        short = short[:17].rstrip() + '…'
+    if subgroup := queue_subgroup(session):
+        short += f'-{subgroup}'
+    surname = teacher.split()[0] if teacher.split() else '?'
+    kind = '💬 Консультація' if session['queue_type'] == 'consultation' else '📖 Пара'
+    return f'{kind} · {short} · {surname}'
+
+
+def format_queue_pair_plan(session, subject: str, plans: dict) -> str:
+    plan = schedule.queue_pair_plan(session, subject, plans)
+    if not plan:
+        return ""
+    last = plan["finish_date"]
+    detail = f" · остання пара {date.fromisoformat(last):%d.%m.%Y}" if last else ""
+    return f"📅 Залишилось пар: <b>{plan['remaining']}</b>{detail}"
+
+
+def format_queue_list_pair_plans(conn, sessions, subjects) -> str:
+    if not sessions:
+        return ""
+    plans = schedule.read_queue_pair_plans(conn)
+    summaries = {}
+    for session in sessions:
+        subject, _ = session_names(subjects, session)
+        if summary := format_queue_pair_plan(session, subject, plans):
+            summaries[subject] = summary
+    return "".join(f"\n<b>{html.escape(name)}</b> · {summary}" for name, summary in summaries.items())
+
+
+def format_queue(subjects: list[dict], session, entries, my_telegram_id: int | None = None, show_id: bool = False, *, lesson=None, pair_plans=None, conn=None) -> str:
     lines = []
+    definitions = lab_catalog.labs_for_session(session, conn=conn)
 
     subject, teacher = session_names(subjects, session)
     q_type = session["queue_type"] if "queue_type" in session.keys() else "lesson"
@@ -610,6 +644,8 @@ def format_queue(subjects: list[dict], session, entries, my_telegram_id: int | N
     else:
         lines.append(f"📋 <b>{html.escape(subject)}</b>")
     lines.append(f"👨‍🏫 Викладач: <b>{html.escape(teacher)}</b>")
+    if pair_plans and (summary := format_queue_pair_plan(session, subject, pair_plans)):
+        lines.append(summary)
     lesson_title = session["lesson_title"] if "lesson_title" in session.keys() else None
     if lesson_title:
         lines.append(f"Заняття: {html.escape(lesson_title)}")
@@ -635,7 +671,7 @@ def format_queue(subjects: list[dict], session, entries, my_telegram_id: int | N
             if group != previous_group:
                 lines.extend(['', '<b>' + group + '</b>'])
                 previous_group = group
-        line = format_entry(row, my_telegram_id, show_id=show_id)
+        line = format_entry(row, my_telegram_id, show_id=show_id, conn=conn, labs=definitions)
         if lesson and row['id'] in lesson['states']:
             line += ' — ' + html.escape(lesson['states'][row['id']])
         lines.append(line)
@@ -644,7 +680,7 @@ def format_queue(subjects: list[dict], session, entries, my_telegram_id: int | N
     return "\n".join(lines)
 
 
-def format_entry(row, my_telegram_id: int | None = None, marked: bool = False, show_id: bool = False) -> str:
+def format_entry(row, my_telegram_id: int | None = None, marked: bool = False, show_id: bool = False, *, conn=None, labs=None) -> str:
     raw_name = row["full_name"] if "full_name" in row.keys() else None
     if raw_name:
         name = html.escape(raw_name)
@@ -674,7 +710,8 @@ def format_entry(row, my_telegram_id: int | None = None, marked: bool = False, s
     minutes = row['planned_minutes'] if 'planned_minutes' in row.keys() and tg_id else None
     details = format_lab_details(count, minutes)
     if 'subject_id' in row.keys():
-        if not lab_catalog.labs_for_session(row):
+        definitions = labs if labs is not None else lab_catalog.labs_for_session(row, conn=conn)
+        if not definitions:
             details = ''
         elif tg_id and 'selected_labs' in row.keys():
             numbers = lab_catalog.read_numbers(row['selected_labs'])
@@ -683,8 +720,9 @@ def format_entry(row, my_telegram_id: int | None = None, marked: bool = False, s
                 if minutes is not None:
                     details += f' · ≈{minutes} хв'
                 try:
-                    details += f' · ліміт {lab_catalog.selection_limit(row, numbers)} хв'
-                except BotError:
+                    limits = {lab['number']: lab['max_minutes'] for lab in definitions}
+                    details += f' · ліміт {sum(limits[number] for number in numbers)} хв'
+                except KeyError:
                     details += ' · оновіть перелік лабораторних'
     lab_part = f' · {details}' if details else ''
     coursework_badge = " 📑 [курсова]" if 'coursework_priority' in row.keys() and row['coursework_priority'] and tg_id else ""
@@ -780,6 +818,17 @@ class Guard(BaseMiddleware):
         if isinstance(event, CallbackQuery):
             with suppress(TelegramBadRequest):
                 await event.answer()
+        # Обов'язковий вибір для наявних користувачів, навіть зі старих кнопок.
+        from queue_bot.services import users
+        from queue_bot.services.subgroups import PROMPT, subgroup_keyboard
+        sender = getattr(event, "from_user", None)
+        chat = event.chat if isinstance(event, Message) else getattr(getattr(event, "message", None), "chat", None)
+        if conn and sender and chat and chat.type == "private":
+            profile = users.get_user(conn, sender.id)
+            choosing = isinstance(event, CallbackQuery) and event.data in {"subgroup:1", "subgroup:2"}
+            if profile and profile["subgroup"] is None and not profile["is_blocked"] and not choosing:
+                await event.bot.send_message(sender.id, PROMPT, reply_markup=subgroup_keyboard())
+                return
         return await handler(event, data)
 
     @staticmethod

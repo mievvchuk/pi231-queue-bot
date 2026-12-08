@@ -297,43 +297,13 @@ test("a successful mutation refresh releases the global busy controls", async ()
   assert.deepEqual(busy, [true, false]);
 });
 
-test("schedule JSON import previews text safely and requires separate confirmation", async () => {
-  const requests = [],
-    { features, S, panels } = setup(
-      async (path, body) => {
-        requests.push([path, body]);
-        return { active: [], archived: [] };
-      },
-      { download: async () => {} },
-    );
+test("schedule edits are available from Telegram instead of a file input", async () => {
+  const { features, S } = setup(async () => ({ active: [] }));
   S.mode = "admin";
   await features.open("admin-replacements");
   const page = features.page("admin-replacements");
-  const file = descendants(page).find(
-    (node) =>
-      node.tag === "input" && node.attrs.accept === "application/json,.json",
-  );
-  assert.ok(file, "JSON import input exists");
-  file.files = [
-    {
-      size: 80,
-      text: async () => '{"monday":[{"subject":"<script>test</script>"}]}',
-    },
-  ];
-  const importForm = descendants(page).find(
-    (node) => node.tag === "form" && descendants(node).includes(file),
-  );
-  await importForm.events.submit({ preventDefault() {} });
-  assert.equal(requests.filter(([, body]) => body).length, 0);
-  assert.match(panels[0].textContent, /<script>test<\/script>/);
-  const confirmation = descendants(panels[0]).find(
-    (node) => node.tag === "form",
-  );
-  await confirmation.events.submit({ preventDefault() {} });
-  assert.equal(
-    requests.find(([, body]) => body)?.[1].action,
-    "import_schedule",
-  );
+  assert.match(page.textContent, /\/edit_schedule/);
+  assert.equal(descendants(page).some((node) => node.attrs.type === "file"), false);
 });
 
 test("bug screenshots still open the authenticated image helper", async () => {
@@ -354,39 +324,6 @@ test("removed reports cannot open or issue API requests", async()=>{
   await features.open('admin-reports');
   assert.deepEqual(requests,[]);
   assert.notEqual(S.feature,'admin-reports');
-});
-
-test("schedule import rejects oversized files before reading or uploading", async () => {
-  let uploads = 0,
-    reads = 0;
-  const { features, S, panels } = setup(async (path, body) => {
-    if (body) uploads++;
-    return { active: [], archived: [] };
-  });
-  S.mode = "admin";
-  await features.open("admin-replacements");
-  const page = features.page("admin-replacements");
-  const file = descendants(page).find(
-    (node) =>
-      node.tag === "input" && node.attrs.accept === "application/json,.json",
-  );
-  file.files = [
-    {
-      size: 65537,
-      text: async () => {
-        reads++;
-        return "{}";
-      },
-    },
-  ];
-  const form = descendants(page).find(
-    (node) => node.tag === "form" && descendants(node).includes(file),
-  );
-  await form.events.submit({ preventDefault() {} });
-  assert.match(form.textContent, /64 КБ/);
-  assert.equal(reads, 0);
-  assert.equal(uploads, 0);
-  assert.equal(panels.length, 0);
 });
 
 test("every feature page action has a real click handler or a submitted form", async () => {
@@ -566,7 +503,7 @@ test('arrow keys move focus between journal grade cells like a spreadsheet',asyn
 
 test('coursework remains editable inside its parent subject using its original key',async()=>{
   const data=journalData();data.subjects[0].name='Конструювання програмного забезпечення';
-  data.subjects.push({key:'course',name:'Курсова робота з КПЗ',labs:[{number:1,parts:1}]});
+  data.subjects.push({key:'course',name:'Курсова робота з КПЗ',coursework_for:'кпз',labs:[{number:1,parts:1,title:'Курсова робота',attestation:null}]});
   const calls=[];
   const {features}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
   await features.open('journal');
@@ -617,4 +554,153 @@ test('admin subject selector keeps every student in the full grade table',async(
   assert.deepEqual(rows,['Петренко Іван','Коваль Андрій','Новий Студент']);
   assert.match(page.textContent,/Машинне навчання/);
   assert.equal(descendants(page).filter(n=>n.tag==='input'&&String(n.attrs.class||'').includes('journal-input')).length,6);
+});
+
+test('mobile group journal edits one selected student and attestation with an explicit save',async()=>{
+  const data=journalData(true),calls=[];
+  data.subjects[0].labs[1].attestation=2;
+  data.records[1].user_id=2;
+  const {features,S,panels,context}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
+  context.window.matchMedia=()=>({matches:true});
+  S.mode='admin';
+  await features.open('journal',false,'?scope=group');
+  const page=features.page('journal');
+  const nodes=()=>descendants(page);
+  assert.equal(nodes().filter(node=>node.tag==='table').length,0);
+  const student=nodes().find(node=>node.attrs['aria-label']==='Студент журналу групи');
+  student.value='2';student.events.change();
+  nodes().find(node=>node.tag==='button'&&node.textContent==='Атестація 2').events.click();
+  const work=nodes().find(node=>node.attrs.class==='mobile-grade-row');
+  assert.match(work.textContent,/ЛР 2/);
+  descendants(work).find(node=>node.tag==='button').events.click();
+  const panel=panels[0];
+  descendants(panel).find(node=>node.tag==='input'&&node.attrs.type==='number').value='4.5';
+  await descendants(panel).find(node=>node.tag==='form').events.submit({preventDefault(){}});
+  const body=calls.find(([,value])=>value)?.[1];
+  assert.deepEqual([body.user_id,body.record_id,body.revision,body.number,body.grade],[2,2,0,2,4.5]);
+  nodes().find(node=>node.tag==='button'&&node.textContent==='Таблиця').events.click();
+  assert.equal(nodes().filter(node=>node.tag==='table').length,1);
+});
+
+test('mobile personal journal limits the visible works to the selected attestation',async()=>{
+  const data=journalData();
+  data.subjects[0].labs[2].attestation=2;
+  const {features,context}=setup(async()=>data);
+  context.window.matchMedia=()=>({matches:true});
+  await features.open('journal',false,'?subject='+encodeURIComponent('кпз'));
+  const page=features.page('journal');
+  assert.equal(descendants(page).filter(n=>n.attrs.class==='personal-work').length,2);
+  descendants(page).find(n=>n.tag==='button'&&n.textContent==='Атестація 2').events.click();
+  assert.equal(descendants(page).filter(n=>n.attrs.class==='personal-work').length,1);
+  assert.match(page.textContent,/Лабораторна 3/);
+});
+
+for(const mobile of [false,true]) test('group coursework has only one grade and no attestation controls, mobile='+mobile,async()=>{
+  const data=journalData(true);
+  data.subjects.push({key:'course',name:'Курсова робота з КПЗ',coursework_for:'кпз',
+    labs:[{number:1,parts:1,title:'Курсова робота',attestation:null}]});
+  data.records.push({id:8,user_id:1,subject_key:'course',kind:'attestation',number:1,part:1,grade:5,can_edit:true});
+  const {features,S,context}=setup(async()=>data);
+  S.mode='admin';
+  context.window.matchMedia=()=>({matches:mobile});
+  await features.open('journal',false,'?scope=group&subject=course');
+  const page=features.page('journal');
+  const nodes=descendants(page);
+  assert.equal(nodes.filter(node=>node.attrs.class==='mobile-grade-row').length,mobile?1:0);
+  assert.equal(nodes.filter(node=>String(node.attrs.class||'').includes('journal-input')).length,mobile?0:2);
+  assert.ok(!nodes.some(node=>node.tag==='button'&&/Атестація [12]/.test(node.textContent)));
+  assert.ok(!nodes.some(node=>node.tag==='th'&&/Атестація [12]|Семестр/.test(node.textContent)));
+  assert.ok(nodes.find(node=>node.hidden&&/Дати атестацій/.test(node.textContent)));
+});
+
+for (const presentation of ['personal', 'table', 'cards']) {
+  test('grade deletion confirms and refreshes the '+presentation+' journal', async () => {
+    const group = presentation !== 'personal';
+    const data = journalData(group);
+    const writes = [];
+    const { features, S, panels, context } = setup(async (path, body) => {
+      if (!body) return data;
+      writes.push(body);
+      data.records = data.records.filter(r => r.id !== body.record_id);
+      return {};
+    });
+    if (group) S.mode = 'admin';
+    context.window.matchMedia = () => ({ matches: presentation === 'cards' });
+    await features.open('journal', false, group ? '?scope=group' : '?subject=кпз');
+    const page = features.page('journal');
+    const button = (node, label) => descendants(node).find(n => n.tag === 'button' && n.textContent === label);
+    if (presentation === 'table') {
+      const box = descendants(page).find(n => n.attrs.class?.includes('journal-input') && n.value === 5);
+      box.value = '';
+      await box.events.change({ target: box });
+      assert.equal(box.value, 5);
+    } else {
+      button(page, group ? '5' : 'Редагувати').events.click();
+      button(group ? panels[0] : page, 'Видалити оцінку').events.click();
+    }
+    assert.equal(writes.length, 0);
+    const confirmation = panels.at(-1);
+    assert.ok(button(confirmation, 'Так, видалити'));
+    await descendants(confirmation).find(n => n.tag === 'form').events.submit({ preventDefault() {} });
+    assert.deepEqual(writes.map(b => [b.action, b.user_id, b.record_id, b.revision]), [['delete', 1, 1, 0]]);
+    if (presentation === 'table') {
+      assert.equal(descendants(page).find(n => n.attrs.class?.includes('journal-input')).value, '');
+    } else {
+      assert.ok(button(page, group ? 'Не внесено' : 'Внести оцінку'));
+    }
+  });
+}
+
+test("deleting a queue requires confirmation and reloads the active list", async () => {
+  const writes = [];
+  const session = { id: 14, subject: "КПЗ", status: "open" };
+  const { features, S, panels } = setup(async (path, body) => {
+    if (body) {
+      writes.push(body);
+      return { message: "Чергу видалено з активного списку." };
+    }
+    return {
+      sessions: writes.length ? [] : [session],
+      entries: [],
+      session_id: path.includes("sid=14") ? 14 : null,
+    };
+  });
+  S.mode = "admin";
+  S.data.queues = [session, { id: 15, subject: "Інша черга" }];
+  await features.open("admin-history", false, "?sid=14");
+  const remove = descendants(features.page("admin-history")).find(n => n.tag === "button" && n.textContent === "Видалити чергу");
+  remove.events.click();
+  assert.equal(writes.length, 0);
+  const form = descendants(panels[0]).find(n => n.tag === "form");
+  await form.events.submit({ preventDefault() {} });
+  assert.deepEqual(writes.map(body => [body.action, body.session_id]), [["delete", 14]]);
+  assert.doesNotMatch(features.page("admin-history").textContent, /КПЗ/);
+  assert.deepEqual(Array.from(S.data.queues, queue => queue.id), [15]);
+});
+
+
+test("queue details delete only the confirmed queue and reload the admin list", async () => {
+  const session = { id: 14, subject: "КПЗ", teacher: "Викладач", status: "closed" };
+  const survivor = { id: 15 };
+  const writes = [];
+  let reloads = 0;
+  const { features, S, panels } = setup(async (path, body) => {
+    writes.push([path, body.action, body.session_id]);
+    return { message: "Чергу видалено." };
+  }, { load: async () => {
+    reloads++;
+    assert.equal(S.queue, null);
+    assert.equal(S.tab, "admin");
+    assert.deepEqual(Array.from(S.data.queues), [survivor]);
+  }});
+  S.mode = "admin";
+  S.feature = null;
+  S.queue = session;
+  S.data.queues = [session, survivor];
+  features.confirmQueueDeletion(session);
+  assert.match(panels[0].textContent, /Підтвердити/);
+  assert.equal(writes.length, 0);
+  await descendants(panels[0]).find(n => n.tag === "form").events.submit({ preventDefault() {} });
+  assert.deepEqual(writes, [["/admin/manage/history", "delete", 14]]);
+  assert.equal(reloads, 1);
 });

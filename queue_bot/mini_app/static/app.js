@@ -19,7 +19,6 @@
     scheduleDate: null,
     scheduleError: null,
     scheduleLoading: false,
-    users: [],
     busy: false,
     loading: false,
     epoch: 0,
@@ -515,22 +514,19 @@
       S.data = data;
       if(!S.modeInitialized){
         S.mode=data.me.is_admin?'admin':'student';S.modeInitialized=true;
-        if(data.me.is_admin&&S.tab==='home')S.tab='admin';
+        if (data.me.is_admin && ['home', 'queues'].includes(S.tab)) S.tab = 'admin';
       }
       if (!data.me.is_admin) {
         S.mode = "student";
         if (S.tab === "admin") S.tab = "queues";
       }
       const sid = S.queue?.id;
-      if (sid) {
+      if (sid && data.queues.some(queue => queue.id === sid)) {
         const detail = await api("/queues/" + sid);
         if (epoch !== S.epoch) return;
         S.queue = detail;
-      }
-      if (S.tab === "admin" && !S.queue) {
-        const result = await api("/admin/users");
-        if (epoch !== S.epoch) return;
-        S.users = result.users;
+      } else if (sid) {
+        S.queue = null;
       }
       S.fatal = null;
     } catch (error) {
@@ -743,6 +739,13 @@
       small(meta),
     );
   }
+  function pairPlanText(queue) {
+    const plan = queue?.pair_plan;
+    if (!plan?.remaining) return "";
+    const [year, month, day] = (plan.finish_date || "").split("-");
+    const finish = day ? " · остання пара " + day + "." + month + "." + year : "";
+    return "Залишилось пар: " + plan.remaining + finish;
+  }
   function queueCard(q) {
     return btn(
       [
@@ -761,14 +764,11 @@
           el(
             "p",
             { class: "teacher" },
-            consultation(q)
-              ? "Консультація"
-              : labText({
-                  labs: q.my_labs,
-                  planned_minutes: q.my_planned_minutes,
-                }) || q.teacher,
+            labText({labs: q.my_labs, planned_minutes: q.my_planned_minutes}) ||
+              (consultation(q) ? "Консультація" : q.teacher),
           ),
           small(q.count + " у черзі"),
+          q.pair_plan ? small(pairPlanText(q)) : null,
         ),
         icon("arrow"),
       ],
@@ -797,6 +797,7 @@
           small(
             (consultation(q) ? "Консультація · " : "") + q.count + " у черзі",
           ),
+          q.pair_plan ? small(pairPlanText(q)) : null,
         ),
         el(
           "span",
@@ -834,18 +835,19 @@
       primary ? btn([
         el('div',{class:'hero-top'},el('span',{class:'eyebrow hero-eyebrow'},icon('queues'),'ТВІЙ ЗАПИС'),primary.status==='archived'?el('span',{class:'status archived'},'Архівна черга'):null),
         el('h2',{},primary.subject),
-        el('div',{class:'hero-position'},el('strong',{},primary.my_position),el('div',{},small('місце в черзі'),el('p',{},consultation(primary)?'Консультація':labText({labs:primary.my_labs,planned_minutes:primary.my_planned_minutes}) || primary.teacher))),
+        el('div',{class:'hero-position'},el('strong',{},primary.my_position),el('div',{},small('місце в черзі'),el('p',{},labText({labs:primary.my_labs,planned_minutes:primary.my_planned_minutes}) || (consultation(primary)?'Консультація':primary.teacher)))),
         el('span',{class:'hero-open'},icon('arrow'),'Відкрити чергу'),
       ],()=>openQueue(primary.id),'card home-queue-hero') : el('section',{class:'card home-empty'},el('h2',{},'Займи своє місце'),small('Обери предмет і запишись, коли готовий до здачі.'),btn('Знайти чергу',()=>navigate('queues'),'button primary')),
       own.length>1 ? sectionTitle('Інші записи',String(own.length-1)) : null,
       own.length>1 ? el('div',{class:'compact-records'},own.slice(1).map(q=>btn([
         el('span',{class:'subject-icon'},window.PI231SubjectIcon?window.PI231SubjectIcon(q.subject):icon('queues')),
-        el('div',{class:'subject-copy'},el('strong',{},q.subject),small(consultation(q)?'Консультація':labText({labs:q.my_labs,planned_minutes:q.my_planned_minutes}) || q.teacher)),
+        el('div',{class:'subject-copy'},el('strong',{},q.subject),small(labText({labs:q.my_labs,planned_minutes:q.my_planned_minutes}) || (consultation(q)?'Консультація':q.teacher))),
         el('strong',{class:'compact-position'},'#'+q.my_position),icon('arrow'),
       ],()=>openQueue(q.id),'compact-record'))) : null,
     );
   }
   function morePage() {
+    if (design) return design.morePage();
     const links=[['journal','mortarboard','Електронний журнал','Лабораторні, оцінки та атестації'],['profile','profile','Профіль і мої обміни','Акаунт, записи та запити на обмін'],['help','help','Допомога','Як працюють черги'],['bugs','bugs','Звернення','Повідомити про проблему']];
     if(S.data.me.is_admin) links.unshift(['admin','admin','Керування групою','Черги, студенти та розклад']);
     return el('main',{},el('div',{class:'page-title'},el('h1',{},'Ще'),small('Усе інше — в одному місці.')),
@@ -945,11 +947,12 @@
       controls = el("div", { class: "queue-tools" }),
       otherActions = el('div',{class:'action-stack'}),
       dock = el('div',{class:'queue-dock'});
+    const canMarkLabs = q.labs.length && (!consultation(q) || own?.labs?.length);
     if (own) {
       const resultActions = !q.lesson || q.lesson.own?.state === 'serving' ? dock : otherActions;
       resultActions.append(
         btn(
-          [icon('check'), q.labs.length
+          [icon('check'), canMarkLabs
             ? "Здав" + (own.labs?.length > 1 ? " лабораторні" : "")
             : "Завершити запис"],
           () => {
@@ -1062,7 +1065,7 @@
       }
       controls.append(summary);
     }
-    if (own && q.labs.length)
+    if (own && canMarkLabs)
       (!q.lesson || q.lesson.own?.state === 'serving' ? dock : otherActions).append(btn('Завершити підхід з рештою робіт',()=>confirmSheet(
         'Завершити підхід?', 'Решта робіт збережеться, а ви перейдете в кінець черги.',
         ()=>mutate('/queues/'+q.id+'/finish-turn',reference(own))),'button secondary'));
@@ -1074,6 +1077,7 @@
           () => features.open("admin-history", false, "?sid=" + q.id),
           "button secondary",
         ),
+        btn("Видалити чергу", () => features.confirmQueueDeletion(q), "text-button danger"),
       );
     const readyIds = new Set(q.lesson?.ready_ids || []);
     let previousGroup = null;
@@ -1146,6 +1150,7 @@
         q.status==='archived'?el('span',{class:'status archived'},'Архівна черга'):null,
         el("h1", {}, q.subject),
         el("p", { class: "muted" }, q.teacher),
+        q.pair_plan ? small(pairPlanText(q)) : null,
       ),
       own
         ? el(
@@ -1166,7 +1171,7 @@
               el(
                 "p",
                 {},
-                consultation(q) ? 'Консультація' : labText(own) || 'Лабораторні не вказані',
+                labText(own) || (consultation(q) ? 'Консультація' : 'Лабораторні не вказані'),
               ),
             ),
           )
@@ -2228,9 +2233,10 @@
     openImage,
     updateBusy,
     enrichStudents,
+    pairPlanText,
   });
   design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
-    labForm, avatarFace, consultation, labText, isAdmin, render, toast, appearanceSettings, setAppearance, toggleTheme,
+    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance, toggleTheme,
     mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, installCard, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
   async function openInitialFeature() {
@@ -2245,10 +2251,10 @@
     if(!S.data?.me.is_registered||S.busy)return;
     const params=new URLSearchParams(location.search);
     if(params.get('page')==='journal')void openInitialFeature();
-    else navigate(isAdmin()?'admin':'home');
+    else navigate(isAdmin() ? 'admin' : 'home');
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !S.busy) {closeSheet();design?.closeMenu();}
+    if (event.key === "Escape" && !S.busy) closeSheet();
   });
   window.setInterval(() => {features?.tick?.();design?.tick?.();}, 1000);
   window.setInterval(() => {
@@ -2262,11 +2268,12 @@
   }
   window.setInterval(refreshVisibleSchedule, 60000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      refreshVisibleSchedule();
-      features?.tick?.();
-      if (S.queue && !S.busy && !S.loading && !document.getElementById('sheet')) void load();
-    }
+    if (document.visibilityState !== 'visible') return;
+    features?.tick?.();
+    if (S.busy || S.loading || document.querySelector('.sheet')) return;
+    if (S.queue || (!S.feature && ['home', 'admin', 'queues'].includes(S.tab))) {
+      if (S.data) void load();
+    } else refreshVisibleSchedule();
   });
   theme();
   tg?.onEvent?.("themeChanged", theme);

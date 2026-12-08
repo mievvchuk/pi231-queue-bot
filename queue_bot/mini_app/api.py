@@ -42,6 +42,9 @@ def session_for(request):
     session = queues.get_session(request[REQ_CONTEXT]['conn'], path_id(request))
     if not session or session['status'] == 'archived':
         raise BotError('Ця черга вже завершена або недоступна.')
+    if not request[REQ_ADMIN]:
+        from queue_bot.services.subgroups import require_queue_access
+        require_queue_access(request[REQ_CONTEXT]['conn'], request[REQ_UID], session)
     return session
 
 
@@ -172,9 +175,12 @@ async def bootstrap(request):
     sessions = queues.list_sessions(ctx['conn'], ('open', 'closed'))
     if request[REQ_USER] is None:
         return web.json_response({'me': {'name': None, 'is_registered': False, 'is_admin': False, 'is_owner': False}, 'queues': [], 'swaps': [], 'today': today.isoformat()})
+    if not request[REQ_ADMIN]:
+        from queue_bot.services.subgroups import filter_sessions
+        sessions = filter_sessions(ctx['conn'], uid, sessions)
     try:
-        schedule_data = schedule.load_schedule_data()
-        lessons, _ = schedule.get_actual_schedule(ctx['conn'], schedule_data, today, config.STUDENT_GROUP)
+        schedule_data = schedule.read_schedule(ctx['conn'])
+        lessons, _ = schedule.get_actual_schedule(ctx['conn'], schedule_data, today, config.STUDENT_GROUP, now=now)
         today_slots = [slot for slot in schedule.get_day_slots(lessons) if slot['lessons']]
         next_lesson = schedule.get_upcoming_lesson(ctx['conn'], schedule_data, now=now, today_lessons=lessons)
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -182,8 +188,9 @@ async def bootstrap(request):
         log.warning('Upcoming lesson unavailable: invalid schedule format')
         next_lesson = None
         today_slots = None
+    pair_plans = schedule.read_queue_pair_plans(ctx['conn']) if sessions else {}
     return web.json_response({'me': {'name': request[REQ_USER]['full_name'], 'is_registered': True, 'is_admin': admins.is_admin(ctx['conn'], uid), 'is_owner': admins.is_owner(ctx['conn'], uid)},
-        'queues': [queue_view(ctx['conn'], ctx['subjects'], row, uid) for row in sessions],
+        'queues': [queue_view(ctx['conn'], ctx['subjects'], row, uid, pair_plans=pair_plans) for row in sessions],
         'swaps': swap_views(ctx['conn'], uid), 'outgoing_swaps': swap_views(ctx['conn'], uid, outgoing=True), 'today': today.isoformat(),
         'next_lesson': next_lesson, 'today_slots': today_slots})
 
@@ -218,8 +225,8 @@ async def student_action(request):
         attendance.respond(conn, uid, token, data.get('response'), minutes=data.get('minutes'))
         return web.json_response({'message': 'Відповідь збережено.'})
     if action == 'join':
-        labs = lab_catalog.labs_for_session(session)
-        numbers = lab_catalog.validate_numbers(session, data.get('labs')) if labs else None
+        labs = lab_catalog.labs_for_session(session, conn=conn)
+        numbers = lab_catalog.validate_numbers(session, data.get('labs'), conn=conn) if labs else None
         minutes = integer(data.get('minutes'), minimum=5) if labs else None
         position = integer(data['position'], maximum=1000) if data.get('position') is not None else None
         if position is not None and not queues.has_free_slots(conn, sid) and queues.are_first_10_occupied(conn, sid):
@@ -228,9 +235,14 @@ async def student_action(request):
         return web.json_response({'message': f'Ви записалися. Ваше місце: {place}.', 'position': place, 'queue_id': sid})
     session, entry = current_entry(request, data)
     if action == 'finish-turn':
-        queues.finish_own_entry(conn, uid, sid, passed=not bool(lab_catalog.labs_for_session(session)))
+        has_work = bool(lab_catalog.labs_for_session(session, conn=conn))
+        if session['queue_type'] == 'consultation':
+            has_work = has_work and bool(lab_catalog.read_numbers(entry['selected_labs']))
+        queues.finish_own_entry(conn, uid, sid, passed=not has_work)
         await notify_next(request, sid, entry['position'])
-        return web.json_response({'message': 'Підхід завершено. Решта робіт збережена, ви в кінці черги.'})
+        if has_work:
+            return web.json_response({'message': 'Підхід завершено. Решта робіт збережена, ви в кінці черги.'})
+        return web.json_response({'message': 'Запис завершено.'})
     if action == 'not-passed':
         if session['queue_type'] == 'consultation' or 'Курсова' in names(ctx['subjects'], session)[0]:
             raise BotError('Для консультації скористайтеся завершенням запису.')
@@ -253,13 +265,13 @@ async def student_action(request):
                 await notify_swap_wishes(ctx['bot'], conn, ctx['subjects'], sid, uid, new_wish)
         return web.json_response({'message': 'Побажання обміну оновлено.'})
     if action == 'edit':
-        numbers = lab_catalog.validate_numbers(session, data.get('labs'))
+        numbers = lab_catalog.validate_numbers(session, data.get('labs'), conn=conn)
         minutes = integer(data.get('minutes'), minimum=5)
         queues.set_own_lab_selection(conn, uid, sid, numbers, planned_minutes=minutes,
                                     expected_entry_id=entry['id'], expected_revision=entry['entry_revision'])
         return web.json_response({'message': 'Лабораторні й час оновлено. Місце збережено.'})
     if action == 'complete':
-        pending = lab_catalog.read_numbers(entry['selected_labs']) if lab_catalog.labs_for_session(session) else None
+        pending = lab_catalog.read_numbers(entry['selected_labs']) if lab_catalog.labs_for_session(session, conn=conn) else None
         if pending:
             selected = pending if len(pending) == 1 else data.get('labs')
             remaining = queues.record_own_passed_lab_numbers(conn, uid, sid, selected,
@@ -314,7 +326,8 @@ async def timetable(request):
         dt = date.fromisoformat(request.query.get('date', schedule.get_current_date().isoformat()))
     except ValueError:
         raise BotError('Оберіть правильну дату.')
-    lessons, replacements = schedule.get_actual_schedule(request[REQ_CONTEXT]['conn'], schedule.load_schedule_data(), dt, config.STUDENT_GROUP)
+    conn = request[REQ_CONTEXT]['conn']
+    lessons, replacements = schedule.get_actual_schedule(conn, schedule.read_schedule(conn), dt, config.STUDENT_GROUP)
     working_day = working_days.get_working_saturday(request[REQ_CONTEXT]['conn'], dt.isoformat())
     from queue_bot.services.channel_import import confirmed_results, format_no_replacements
     confirmed = confirmed_results(request[REQ_CONTEXT]['conn'], dt.isoformat())

@@ -67,7 +67,7 @@ async def test_full_user_list_has_ukrainian_order_without_pages_and_survives_car
 @pytest.mark.asyncio
 @pytest.mark.parametrize('back', ['🔙 Назад', '🔙 До адміністраторів'])
 async def test_admin_list_returns_to_management_then_settings_without_queue_context(conn, app, back):
-    for text in ('⚡ Адмін-панель', 'Ще для адміна', '⚙️ Налаштування', '👥 Адміністратори', '📋 Список адміністраторів'):
+    for text in ('⚡ Адмін-панель', '⚙️ Налаштування', '👥 Адміністратори', '📋 Список адміністраторів'):
         await send(app, text)
     storage_key = StorageKey(bot_id=5,chat_id=100,user_id=100)
     assert await app[0].storage.get_state(storage_key) == admin.AdminManageState.viewing_admins.state
@@ -120,29 +120,44 @@ async def test_old_report_button_cannot_reopen_removed_section(conn, app):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('uid,owner', [(100, True), (2, False)])
-async def test_compact_admin_menu_keeps_secondary_actions_and_owner_access(conn, app, make_user, uid, owner):
+async def test_admin_panel_contains_all_actions_and_returns_to_student_mode(conn, app, make_user, uid, owner):
     from queue_bot.services import admins
     if not owner:
         make_user(uid, 'Адмін Другий')
         admins.add_admin(conn, 100, uid)
+
+    def buttons():
+        return [b.text for row in app[1].call_args[0][0].reply_markup.keyboard for b in row]
+
+    await send(app, '🏠 Головне меню', uid=uid)
+    assert '⚡ Адмін-панель' in buttons()
     await send(app, '⚡ Адмін-панель', uid=uid)
-    buttons = lambda: [b.text for row in app[1].call_args[0][0].reply_markup.keyboard for b in row]
-    assert buttons() == ['📋 Черги та студенти', '📅 Розклад і заміни', 'Електронний журнал', '❓ Допомога', '🐞 Повідомити про баг', '👤 Режим студента', 'Ще для адміна']
-    await send(app, 'Ще для адміна', uid=uid)
+    assert (await data(app, uid))['ui_mode'] == 'admin'
+    assert {'📋 Черги', '📅 Розклад і заміни', '🗳 Опитування',
+            '👥 Список групи', '🏠 Головне меню'} <= set(buttons())
     assert ('⚙️ Налаштування' in buttons()) is owner
-    assert '🗳 Опитування' in buttons() and '👥 Список групи' in buttons()
+    assert 'Ще для адміна' not in buttons()
+    assert '👤 Режим студента' not in buttons()
+
+    await send(app, '📋 Черги', uid=uid)
     await send(app, '🔙 В адмін-панель', uid=uid)
-    assert len(buttons()) == 7
-    await send(app, 'Ще для адміна', uid=uid)
-    await send(app, '👤 Режим студента', uid=uid)
-    assert buttons() == ['Черги', '📅 Розклад', 'Електронний журнал', '❓ Допомога', '🐞 Повідомити про баг', '⚡ Режим адміна']
+    assert (await data(app, uid))['ui_mode'] == 'admin'
+    assert '🗳 Опитування' in buttons()
+    await send(app, '🏠 Головне меню', uid=uid)
+    assert await data(app, uid) == {'ui_mode': 'student'}
+    assert 'Черги' in buttons() and '⚡ Адмін-панель' in buttons()
+    assert '🗳 Опитування' not in buttons()
 
 
 @pytest.mark.asyncio
-async def test_student_cannot_open_admin_more_by_typing_button_text(conn, app):
+async def test_student_cannot_open_admin_panel_by_typing_button_text(conn, app):
+    await send(app, '🏠 Головне меню', uid=1)
+    buttons = [b.text for row in app[1].call_args[0][0].reply_markup.keyboard for b in row]
+    assert '⚡ Адмін-панель' not in buttons
     before = len(app[1].call_args_list)
-    await send(app, 'Ще для адміна', uid=1)
-    assert (await data(app, uid=1)).get('ui_mode') != 'admin'
+    for label in ('⚡ Адмін-панель', 'Ще для адміна'):
+        await send(app, label, uid=1)
+    assert (await data(app, uid=1)).get('ui_mode') == 'student'
     assert not any('🗳 Опитування' in str(call) or '⚙️ Налаштування' in str(call)
                    for call in app[1].call_args_list[before:])
 
@@ -217,13 +232,13 @@ async def test_cancel_ban_and_forbidden_ban(conn, app):
 
 
 @pytest.mark.asyncio
-async def test_home_keeps_current_mode(conn, app):
+@pytest.mark.parametrize('exit_label', ['🏠 Головне меню', '🔙 Назад'])
+async def test_exit_admin_panel_clears_admin_context(conn, app, exit_label):
     await send(app, '⚡ Адмін-панель')
-    await send(app, '🏠 Головне меню')
-    assert (await data(app))['ui_mode'] == 'admin'
-    await send(app, '👤 Режим студента')
-    await send(app, '🏠 Головне меню')
-    assert (await data(app))['ui_mode'] == 'student'
+    await send(app, exit_label)
+    assert await data(app) == {'ui_mode': 'student'}
+    key = StorageKey(bot_id=5, chat_id=100, user_id=100)
+    assert await app[0].storage.get_state(key) is None
 
 
 @pytest.mark.asyncio
@@ -274,3 +289,45 @@ async def test_stale_unblock_card_never_installs_permanent_ban(conn, app, monkey
     monkeypatch.setattr(restrictions, 'utc_now', lambda: now + timedelta(days=2))
     await send(app, '🟢 Розблокувати')
     assert not users.get_user(conn, 1)['is_blocked']
+
+
+@pytest.mark.asyncio
+async def test_admin_opens_one_queue_list_and_manages_the_selected_queue(conn, app):
+    sid = queues.create_session(conn, 100, 1, 1)
+    queues.join_queue(conn, 1, sid)
+    await send(app, '📋 Черги та студенти')
+    keyboard = app[1].call_args.args[0].reply_markup.keyboard
+    labels = [button.text for row in keyboard for button in row]
+    assert '➕ Створити чергу' in labels
+    assert '📝 Додати студента' not in labels and '🔢 Змінити порядок' not in labels
+    await send(app, next(label for label in labels if label.startswith('📋 ')))
+    manager = [button.text for row in app[1].call_args_list[-2].args[0].reply_markup.keyboard for button in row]
+    assert {'➕ Додати студентів', '🔢 Порядок черги'} <= set(manager)
+    await send(app, '🔢 Порядок черги')
+    assert 'Оберіть студента' in app[1].call_args.args[0].text
+    await send(app, '🔙 Назад до черги')
+    await send(app, '🔙 Назад')
+    assert 'Активні черги' in app[1].call_args.args[0].text
+
+
+@pytest.mark.asyncio
+async def test_admin_can_cancel_or_confirm_deleting_the_selected_queue(conn, app):
+    sid = queues.create_session(conn, 100, 1, 1)
+    queues.join_queue(conn, 1, sid)
+    await send(app, '📋 Черги та студенти')
+    label = next(button.text for row in app[1].call_args.args[0].reply_markup.keyboard
+                 for button in row if button.text.startswith('📋 '))
+    await send(app, label)
+    await send(app, '🗑 Видалити чергу')
+    assert label[2:] in app[1].call_args.args[0].text
+    assert queues.get_session(conn, sid)['status'] == 'open'
+    await send(app, '🔙 Назад до черги')
+    await send(app, 'Підтвердити видалення черги')
+    assert queues.get_session(conn, sid)['status'] == 'open'
+
+    await send(app, '🗑 Видалити чергу')
+    await send(app, 'Підтвердити видалення черги', uid=1)
+    assert queues.get_session(conn, sid)['status'] == 'open'
+    await send(app, 'Підтвердити видалення черги')
+    assert queues.get_session(conn, sid) is None
+    assert 'Активних черг немає' in app[1].call_args.args[0].text

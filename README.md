@@ -10,6 +10,7 @@ A Telegram bot and optional Telegram Mini App/PWA for managing student queues fo
 
 ### Students
 - Register with a full name through the Telegram bot or Mini App, view active queues, and join at the end or in an available reserved slot.
+- Choose subgroup 1 or 2 in the bot. Existing students without a selection receive a one-time prompt after startup; their next private interaction also requires a selection. Change it via «👥 Моя підгрупа» or `/subgroup`. The choice persists across restarts; only КПЗ is split by subgroup: Щуцький (1) and Кондратюк (2), for lessons and consultations. Other subjects, including course work, are shared. Student lists, creation and signup enforce this rule; administrators can manage all queues.
 - View their current position, queue participants, and personal entries; leave a queue or mark work as completed.
 - Select individual laboratory numbers for supported subjects and set an estimated completion time from **5 minutes up to the sum of their selected labs' maximum durations**.
 - Edit selected labs or planned time without losing their position. When multiple labs are selected, mark only the completed ones and keep the remaining work in the same queue.
@@ -18,6 +19,10 @@ A Telegram bot and optional Telegram Mini App/PWA for managing student queues fo
 - Report problems through the bot.
 
 ### Administrators
+- In a consultation queue, use **«▶️ Запуск консультації»** to start now, after a number of minutes,
+  today at a specified time, or on an exact date and time (Kyiv). Choose a duration of 10–240 minutes
+  and confirm. Scheduled starts persist across restarts, can be edited or cancelled, and use the same
+  attendance and student calling workflow as ordinary classes. Stopping preserves queue positions and work.
 - Create and manage lesson or consultation queues; open/close registration, move participants, add students, complete or remove entries, and archive sessions.
 - Create a follow-up queue and transfer selected students to chosen positions while retaining session history.
 - Manage users, administrator access, subject/teacher data, schedules, restrictions, and bot settings.
@@ -38,7 +43,13 @@ The Mini App uses the **same application service and database** as the Telegram 
 
 A queue session belongs to a subject, teacher, and queue type. Its lifecycle is **open → closed → archived**. Only one unfinished session is allowed for a given subject/teacher/type combination. Active queue positions are maintained consistently; completed, withdrawn, removed, and transferred records remain available in history.
 
-For subjects with a lab catalog, students choose lab numbers and an individual time estimate before their place is confirmed. Consultation queues and subjects without a lab catalog do not require these fields. A single selected lab can be completed immediately; with multiple labs, students can report partial completion and retain their place for the remainder. Old or stale action buttons must not modify a newer entry.
+For subjects with a lab catalog, students choose lab numbers and an individual time estimate before their place is confirmed. The same lab and time selection is available in consultation queues for those subjects. Subjects without a lab catalog skip these fields. A single selected lab can be completed immediately; with multiple labs, students can report partial completion and retain their place for the remainder. Old or stale action buttons must not modify a newer entry.
+
+«Видалити чергу» in Telegram and the Mini App permanently deletes the selected queue, its entries, swap requests, and attendance data after confirmation. It preserves other queues, student profiles, and grades in the independent journal.
+
+Saved subject pair counts decrease at the scheduled start of each effective lesson (Kyiv time), taking substitutions, cancellations, and working Saturdays into account. The count is recomputed from the saved baseline, so refreshing or restarting cannot subtract a lesson twice. A manual count reset describes the remaining lessons from the moment it is saved.
+
+When a saved subject count reaches zero, that subject is omitted from the current and future effective timetable, including Mini App views, daily schedules and automatic attendance starts. Its final ongoing lesson stays visible until it ends. Historical days and the editable source timetable are preserved so the count remains stable; setting a positive remaining count restores upcoming lessons. Subjects without a saved count stay visible.
 
 Admin actions are logged. Queue updates, swaps, transfers, and archival are handled in database transactions. Swap requests expire after **10 minutes** if unanswered.
 
@@ -54,7 +65,17 @@ The default catalog is [`data/lab_catalog.json`](data/lab_catalog.json). It can 
 | Software Architecture and Design | 1–3 | 20 min |
 | Software Construction | 1–11 | 25, 10, 10, 15, 10, 15, 20, 15, 15, 15, 15 min |
 
-Some labs have titles in the catalog; untitled ones are identified by number. These are **per-lab maximums**, not an automatically shared classroom time budget. Changing the catalog requires an application restart and does not automatically create subjects or queues.
+Some labs have titles in the catalog; untitled ones are identified by number. These are **per-lab maximums**, not an automatically shared classroom time budget.
+
+Administrators can open **«Предмети та викладачі → 🧪 Лабораторні»**, select a subject, and add or name several works in one message:
+
+```text
+1. Topic of the first lab
+2. Topic of the second lab
+3 | Topic with a custom time limit | 30
+```
+
+The bot previews the batch before confirmation. Existing numbers keep their time limits unless a new limit is supplied; new works default to 20 minutes. A subject supports up to 20 works with unique numbers 1–100 and titles up to 100 characters. Other works and existing student entries are preserved. Administrator changes are stored in the database, appear immediately in the Telegram picker and Mini App, and survive deployments. Editing the fallback JSON file still requires an application restart; loading it never creates subjects or queues.
 
 ## Project structure
 
@@ -163,11 +184,11 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `STUDENT_GROUP` | Group name (default: PI-231 in Ukrainian) |
 | `TZ` | IANA time zone (default: `Europe/Kyiv`) |
 | `NOTIFICATION_TIME` | Schedule notification time, `HH:MM` (default: `17:00`) |
-| `SUBJECTS_PATH`, `SCHEDULE_PATH` | Optional alternate JSON files for subjects and timetable |
+| `SUBJECTS_PATH`, `SCHEDULE_PATH` | Optional subject catalog file and one-time timetable import source |
 | `LAB_CATALOG_PATH` | Optional lab catalog JSON file |
 | `MINI_APP_URL` | Optional public HTTPS URL ending in `/app/` to expose Mini App launch controls |
 | `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET` | Optional Telegram Login credentials for browser/PWA access; both required together with `MINI_APP_URL` |
-| `RECOGNITION_PROVIDER` | `disabled`, `auto`, `groq`, `openai`, or `ocr` (offline, no API key; default without a key) |
+| `RECOGNITION_PROVIDER` | `disabled`, `auto`, `groq`, `openai`, or `nvidia`. With no API key, `auto` disables photo recognition. |
 | `RECOGNITION_API_KEY` | Key for optional image recognition; `OPENAI_API_KEY` is supported as a fallback |
 | `GROQ_MODEL`, `OPENAI_MODEL` | Recognition model selection |
 | `GROQ_API_URL`, `OPENAI_API_URL` | Recognition API endpoints |
@@ -225,7 +246,7 @@ GitHub Actions runs the Python suite with a PostgreSQL 16 service, runs the two 
 - Database migrations are additive and retain existing user, queue, and historical records. SQLite migrations use `PRAGMA user_version`; PostgreSQL has its own migration path.
 - The bot uses in-memory FSM dialogue state. **Unfinished multi-step conversations are lost on process restart**, while persisted database records remain.
 - Pending two-photo Telegram album collection must be restarted after a process restart.
-- The timetable source can be overridden via `SCHEDULE_PATH`; modifying the repository's default JSON does not overwrite a separately configured live timetable.
+- The bot imports the legacy timetable into the database on first use. Admins can then edit individual pairs with `/edit_schedule` in a private chat with the bot.
 - Browser/PWA sessions last seven days from sign-in and are stored in the database (only a hash of the cookie token). They survive application restarts and deployments when the same persistent database is used. Logout revokes the session; clearing browser data or switching browsers requires another sign-in. Login attempts in progress still expire after ten minutes or a restart.
 - Keep bot tokens, database credentials, recognition keys, and Telegram Login secrets out of commits and PR descriptions.
 
@@ -276,9 +297,11 @@ Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for PR conventions, release checks, ba
 Підтверджена відсутність замін відображається на конкретну дату в Telegram
 і розкладі мініапки. Кнопку ручного додавання фото прибрано з адмінського меню.
 
-### Особистий журнал у мініапці
+### Електронний журнал у Telegram та Мініапці
 
-Студентська навігація містить чотири основні розділи: «Мої оцінки», «Черги»,
+У приватному чаті кнопка «Електронний журнал» або команда `/journal` відкриває предмети, атестації та редагування оцінок. Адміністратор може відкрити журнал іншого студента.
+
+Студентська навігація Мініапки містить чотири основні розділи: «Мої оцінки», «Черги»,
 «Розклад», «Профіль». Опитування, обміни, допомога та додаткові налаштування
 доступні через профіль. Після входу студент потрапляє на огляд власних оцінок.
 Вісім предметів показані картками; курсова з КПЗ доступна всередині КПЗ.
@@ -291,9 +314,7 @@ Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for PR conventions, release checks, ba
 
 Адміністратор після входу автоматично відкриває адмінський режим.
 На телефоні перемикач режиму доступний у верхній панелі та профілі;
-«Журнал групи» є окремим пунктом навігації. Він показує повний список
-студентів і оцінки за вибраним предметом, пошук за ПІБ та середні бали
-атестацій. Вибір предмета зберігається в адресі сторінки. Перемикання
+«Журнал групи» є окремим пунктом навігації. На вузькому екрані відкривається картка вибраного студента з перемикачем атестацій. Повний список групи доступний у режимі «Таблиця». Вибір предмета зберігається в адресі сторінки. Перемикання
 в особистий режим не змінює серверних прав облікового запису.
 
 ### Пауза присутності під час тривоги

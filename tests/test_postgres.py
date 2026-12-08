@@ -10,6 +10,80 @@ from queue_bot.services import admins, queues, restrictions, users
 from queue_bot.services import swap_requests
 
 
+def test_postgres_administrator_lab_titles_persist_and_students_can_select_new_numbers(pg_conn):
+    from queue_bot import config
+    from queue_bot.services import lab_catalog, lab_definitions
+    from queue_bot.services.subjects import load_subjects
+    conn = pg_conn
+    subjects = load_subjects(config.SUBJECTS_PATH)
+    lab_definitions.save_batch(conn, 100, subjects, 6, '1. Дизайн\n2 | Прототип | 30')
+    conn._init_schema()
+    assert [lab['title'] for lab in lab_catalog.labs_for_session({'subject_id':6}, conn=conn)] == ['Дизайн', 'Прототип']
+    sid = queues.create_session(conn, 100, 6, 6)
+    queues.join_queue(conn, 1, sid, lab_numbers=[1,2], planned_minutes=40)
+    entry = queues.get_entries(conn, sid)[0]
+    assert queues.record_own_passed_lab_numbers(conn, 1, sid, [1], entry_id=entry['id'], expected_revision=entry['entry_revision']) == [2]
+    assert queues.get_user_position(conn, 1, sid) == 1
+
+
+def test_postgres_consultation_timer_is_durable_and_starts_once(pg_conn):
+    from queue_bot.services import consultations, attendance
+    conn = pg_conn
+    sid = queues.create_session(conn, 100, 1, 1, queue_type='consultation')
+    queues.join_queue(conn, 1, sid)
+    consultations.configure(conn, 100, sid, minutes=60, starts_at=11000, now=10000)
+    conn._init_schema()
+    consultations.tick(conn, now=11000)
+    consultations.tick(conn, now=11001)
+    assert attendance.active_run(conn, sid, now=11001)['ends_at'] == 14600
+    assert conn.execute('SELECT COUNT(*) FROM lesson_runs').fetchone()[0] == 1
+    assert conn.execute('SELECT COUNT(*) FROM lesson_messages').fetchone()[0] == 1
+    consultations.cancel(conn, 100, sid, stop=True)
+    assert queues.get_user_position(conn, 1, sid) == 1
+
+
+def test_postgres_subgroup_restart_and_permanent_queue_deletion(pg_conn):
+    from queue_bot.services import attendance
+
+    conn = pg_conn
+    users.register_user(conn, 100, 'Адмін Власник')
+    users.set_subgroup(conn, 1, 2)
+    sid = queues.create_session(conn, 100, 1, 1)
+    queues.join_queue(conn, 1, sid)
+    queues.join_queue(conn, 100, sid)
+    entries = queues.get_entries(conn, sid)
+    swap_requests.create(conn, 1, entries[0]['id'], entries[1]['id'])
+    attendance.start(conn, 100, sid, minutes=10)
+    conn._init_schema()
+    assert users.get_user(conn, 1)['subgroup'] == 2
+    queues.delete_session(conn, 100, sid)
+    conn._init_schema()
+    assert queues.get_session(conn, sid) is None
+    for table in ('queue_entries', 'swap_requests', 'lesson_runs', 'lesson_attendance', 'lesson_messages'):
+        assert conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0
+
+
+def test_postgres_completion_survives_schema_restart_and_timetable_edit(pg_conn):
+    from queue_bot.services import schedule
+
+    conn = pg_conn
+    last_pair = datetime(2026, 11, 27, 8, 30, tzinfo=schedule.UK_TZ)
+    schedule.replace_schedule_from_backup(conn, {'friday': [{'pair': 1, 'subject': 'МН'}]})
+    schedule.save_subject_pair_plan(conn, 'МН', 1, now=last_pair - timedelta(hours=1))
+    conn.execute('ALTER TABLE subject_pair_plans DROP COLUMN completed_at')
+    conn._init_schema()
+
+    after_last = last_pair.replace(hour=9, minute=50)
+    assert next(iter(schedule.get_remaining_pairs(conn, now=after_last).values()))['remaining'] == 0
+    schedule.replace_schedule_from_backup(conn, {'friday': [{'pair': 2, 'subject': 'МН'}]})
+    conn._init_schema()
+    lessons, _ = schedule.get_actual_schedule(conn, schedule.read_schedule(conn),
+                                             (last_pair + timedelta(days=7)).date(), now=after_last)
+    assert lessons == []
+    plan, = schedule.get_remaining_pairs(conn, now=after_last).values()
+    assert (plan['remaining'], plan['exhausted_at']) == (0, int(last_pair.timestamp()))
+
+
 def test_postgres_grid_imports_v1_grades_and_keeps_independent_components(pg_conn):
     from queue_bot.services import journal
     conn=pg_conn

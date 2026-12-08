@@ -68,7 +68,7 @@ async def test_bootstrap_today_preview_uses_actual_schedule_without_empty_slots(
             return now('2026-11-02', '08:00').astimezone(tz)
 
     monkeypatch.setattr(api, 'datetime', FixedTime)
-    monkeypatch.setattr(schedule, 'load_schedule_data', lambda: {
+    monkeypatch.setattr(schedule, 'read_schedule', lambda conn: {
         'monday': [{'pair': 1, 'subject': 'Немає пари'}, {'pair': 3, 'subject': 'Базова пара'}],
     })
     replacements.save_replacement(conn, dict(date='2026-11-02', lesson_number=3, new_subject='Мережі', room='235'))

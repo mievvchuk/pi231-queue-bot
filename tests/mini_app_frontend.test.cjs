@@ -123,6 +123,9 @@ test('launch links require registration and ignore arbitrary feature names and o
   await app.openInitialFeature();
   assert.deepEqual(calls,[]);
   app.S.fatal=null;
+  context.location={search:''};
+  await app.openInitialFeature();
+  assert.deepEqual(calls,[]);
   context.location={search:'?page=owner'};
   await app.openInitialFeature();
   assert.deepEqual(calls,[]);
@@ -401,20 +404,29 @@ test("Liquid lens prevents a synthetic click from navigating twice after pointer
 
 const allNodes = node => node instanceof Element ? [node,...node.children.flatMap(allNodes)] : [];
 
-test('both sidebar modes expose the journal and student bottom tabs retain Profile',()=>{
-  const opened=[];
-  const {app}=setup(true,{open:key=>opened.push(key)});
-  app.S.mode='student';
-  let shell=app.design.navigation();
-  const journal=shell.querySelectorAll('[data-page]').find(n=>n.dataset.page==='journal');
-  assert.ok(journal);
-  journal.listeners.click();
-  assert.deepEqual(opened,['journal']);
-  const bottom=shell.querySelector('.bottom-nav');
-  assert.ok(bottom.querySelectorAll('[data-page]').some(n=>n.dataset.page==='profile'));
-  app.S.mode='admin';
-  shell=app.design.navigation();
-  assert.ok(shell.querySelectorAll('[data-page]').some(n=>n.dataset.page==='journal'));
+test('bottom navigation exposes the main destinations for each role', () => {
+  const opened = [];
+  const {app} = setup(true, {open: key => opened.push(key)});
+  const tabs = () => app.design.navigation().querySelector('.bottom-nav').querySelectorAll('[data-page]');
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['home', 'queues', 'schedule', 'journal', 'more']);
+  tabs().find(node => node.dataset.page === 'journal').listeners.click();
+  assert.deepEqual(opened, ['journal']);
+
+  app.S.mode = 'admin';
+  app.S.queue = {id: 1};
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['admin', 'admin-group', 'schedule', 'more']);
+  assert.equal(tabs().filter(node => node.attrs['aria-current'] === 'page').length, 1);
+  assert.equal(tabs().find(node => node.attrs['aria-current'] === 'page').dataset.page, 'admin');
+});
+
+test('the admin landing page puts direct access to active queues first', () => {
+  const {app} = setup(true);
+  app.S.mode = 'admin';
+  app.S.data.queues = [{id: 1, subject: 'Машинне навчання', teacher: 'Викладач', status: 'open', count: 2}];
+  const page = app.adminPage();
+  assert.match(page.textContent, /Створити чергу/);
+  assert.match(page.textContent, /Машинне навчання/);
+  assert.doesNotMatch(page.textContent, /Поточні дані|Швидкі дії/);
 });
 
 for(const design of [false,true]) test('permanent queues have no signup toggles or whole-queue finish actions, design='+design,()=>{
@@ -558,8 +570,8 @@ test('serving student sees their reminder and a separate response deadline in Ky
   assert.ok(page.textContent.includes('продовжіть час до 09:10'));
 });
 
-for(const design of [false,true]) test('queue search combines type and personal filters without losing the input, design='+design,()=>{
-  const {app,root}=setup(design);
+test('fallback queue search combines type and personal filters without losing the input',()=>{
+  const {app,root}=setup();
   app.S.data.queues=[
     {id:1,subject:'КПЗ',teacher:'Щуцький',type:'lesson',status:'open',count:5,my_position:2},
     {id:2,subject:'КПЗ',teacher:'Щуцький',type:'consultation',status:'closed',count:3,my_position:null},
@@ -573,18 +585,10 @@ for(const design of [false,true]) test('queue search combines type and personal 
   const list=()=>allNodes(root).find(n=>['subject-list','queue-list'].includes(n.className));
   const input=()=>allNodes(root).find(n=>n.tag==='input'&&n.attrs.type==='search');
   const results=()=>list().children.filter(n=>n.tag==='button');
-  const selectType=(key,label)=>{
-    if(design){
-      const select=allNodes(root).find(n=>n.tag==='select'&&n.attrs['aria-label']==='Тип черги');
-      select.value=key;
-      select.listeners.change();
-      assert.equal(input(),fieldBeforeFilter);
-      assert.equal(select.value,key);
-    }else{
-      const button=allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
-      button.listeners.click();
-      assert.ok(allNodes(root).some(n=>n.tag==='button'&&n.textContent===label&&n.attrs['aria-pressed']==='true'));
-    }
+  const selectType=label=>{
+    const button=allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
+    button.listeners.click();
+    assert.ok(allNodes(root).some(n=>n.tag==='button'&&n.textContent===label&&n.attrs['aria-pressed']==='true'));
   };
   const scopeButton=label=>allNodes(allNodes(root).find(n=>(n.className||'').split(' ').includes('queue-filters')))
     .find(n=>n.tag==='button'&&n.textContent.trim().startsWith(label));
@@ -592,8 +596,7 @@ for(const design of [false,true]) test('queue search combines type and personal 
   assert.equal(results().length,4);
   search('  кПз  ');
   assert.equal(results().length,2);
-  const fieldBeforeFilter=input();
-  selectType('consultation','Консультації');
+  selectType('Консультації');
   assert.equal(input().value,'  кПз  ');
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('Консультація'));
@@ -601,7 +604,7 @@ for(const design of [false,true]) test('queue search combines type and personal 
   assert.equal(results().length,0);
   assert.ok(list().textContent.includes('Нічого не знайдено'));
   assert.ok(root.textContent.includes('Знайдено: 0'));
-  selectType('lesson','Звичайні пари');
+  selectType('Звичайні пари');
   assert.equal(results().length,1);
   assert.equal(app.S.queueFilter,'mine');
   search(' КОНДРАТЮК ');
@@ -610,7 +613,7 @@ for(const design of [false,true]) test('queue search combines type and personal 
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('ЛМВ'));
   assert.ok(!list().textContent.includes('Курсова'));
-  selectType('all','Усі типи');
+  selectType('Усі типи');
   assert.equal(results().length,2);
   search('');
   assert.equal(results().length,4);
@@ -620,6 +623,28 @@ for(const design of [false,true]) test('queue search combines type and personal 
 });
 
 
+
+test('student queues show personal places first and retain search while changing type', () => {
+  const {app} = setup(true);
+  app.S.data.queues = [
+    {id: 1, subject: 'КПЗ', teacher: 'Щуцький', type: 'consultation', status: 'open', count: 3},
+    {id: 2, subject: 'КПЗ', teacher: 'Щуцький', type: 'lesson', status: 'open', count: 5, my_position: 2},
+    {id: 3, subject: 'ЛМВ', teacher: 'Кондратюк', type: 'lesson', status: 'open', count: 2},
+  ];
+  const page = app.queuesPage();
+  assert.ok(page.textContent.indexOf('Мої записи') < page.textContent.indexOf('Доступні черги'));
+  assert.match(page.textContent, /Місце №2/);
+  const search = page.querySelector('input');
+  search.value = 'кПз';
+  search.listeners.input();
+  assert.equal(page.querySelectorAll('.queue-row').length, 2);
+  const type = page.querySelector('select');
+  type.value = 'consultation';
+  type.listeners.change();
+  assert.equal(search.value, 'кПз');
+  assert.equal(page.querySelectorAll('.queue-row').length, 1);
+  assert.match(page.querySelector('.queue-row').textContent, /Консультація/);
+});
 
 test('admin mode switch remains visible in mobile topbar and profile',()=>{
   const {app}=setup(true,{open(){}});
@@ -642,7 +667,53 @@ test('bootstrap selects admin mode once and preserves deliberate student mode',a
 test('admin journal entry requests full group scope',()=>{
   const calls=[];const {app}=setup(true,{open:(...args)=>calls.push(args)});
   app.S.mode='admin';app.S.data.me.is_admin=true;
-  const link=app.design.navigation().querySelectorAll('[data-page]').find(n=>n.dataset.page==='journal');
+  const link=allNodes(app.morePage()).find(n=>n.attrs['data-destination']==='journal');
   link.listeners.click();
   assert.equal(calls[0][0],'journal');assert.match(calls[0][2],/scope=group/);
+});
+
+for (const design of [false, true]) test('remaining subject pairs appear in queue lists and details, design='+design, () => {
+  const {app} = setup(design);
+  const queue = {id:1,subject:'КПЗ',teacher:'Щуцький',type:'lesson',status:'open',count:0,my_position:null,labs:[],entries:[],
+    pair_plan:{remaining:2,finish_date:'2026-12-03'}};
+  app.S.data.queues = [queue];
+  app.S.queue = queue;
+  const detail = /Залишилось пар: 2 · остання пара 03\.12\.2026/;
+  assert.match(app.queuesPage().textContent, detail);
+  assert.match(app.queuePage().textContent, detail);
+  queue.pair_plan = null;
+  assert.doesNotMatch(app.queuePage().textContent, /Залишилось пар/);
+});
+
+for (const design of [false, true]) test('consultation queues display selected labs and planned time, design='+design, () => {
+  const {app} = setup(design);
+  app.S.queue = {id:1,subject:'КПЗ',teacher:'Щуцький',type:'consultation',status:'open',count:1,my_position:1,
+    labs:[{number:1,max_minutes:40}],entries:[{id:1,name:'Студент',is_me:true,position:1,labs:[1],planned_minutes:30}]};
+  const text = app.queuePage().textContent;
+  assert.match(text, /№1/);
+  assert.match(text, /30 хв/);
+  assert.match(text, /Здав/);
+  assert.match(text, /Лабораторні та час/);
+});
+
+test('refreshing a queue deleted elsewhere returns to the up-to-date list', async () => {
+  const {app, context} = setup(true);
+  app.setRender(() => {});
+  app.S.tab = 'admin';
+  app.S.mode = 'admin';
+  app.S.modeInitialized = true;
+  app.S.queue = {id: 14, subject: 'Видалена черга', status: 'open'};
+  const requested = [];
+  context.fetch = async url => {
+    requested.push(url);
+    if (url.includes('/bootstrap')) {
+      return result({...app.S.data, queues: [{id: 15}]});
+    }
+    return result({error: 'Ця черга вже завершена або недоступна.'}, 400);
+  };
+  await app.load();
+  assert.equal(app.S.queue, null);
+  assert.equal(app.S.fatal, null);
+  assert.equal(app.S.data.queues[0].id, 15);
+  assert.ok(requested.every(url => !url.includes('/queues/14')));
 });

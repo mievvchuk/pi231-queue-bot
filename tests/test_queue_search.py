@@ -65,12 +65,59 @@ async def test_retired_manual_buttons_do_not_change_active_lesson(conn, app):
 
 
 @pytest.mark.parametrize('numbers', [[2], [1, 2, 5], [3, 4]])
-def test_schedule_shows_leading_and_internal_gaps(conn, numbers):
+def test_schedule_shows_all_empty_weekday_slots(conn, numbers):
     data = {'monday': [{'number': n, 'subject': f'Предмет {n}'} for n in numbers]}
     text = schedule.format_schedule_for_date(conn, data, date(2026, 11, 2))
-    for number in range(1, max(numbers) + 1):
+    for number in schedule.PAIR_TIMES:
         assert f'{number} пара' in text
         if number not in numbers:
             assert f'{number} пара — немає заняття' in text
     empty = schedule.format_schedule_for_date(conn, {}, date(2026, 11, 2))
-    assert 'Занять немає' in empty and '1 пара' not in empty
+    for number in schedule.PAIR_TIMES:
+        assert f'{number} пара — немає заняття' in empty
+    weekend = schedule.format_schedule_for_date(conn, {}, date(2026, 11, 8))
+    assert 'Занять немає' in weekend and '1 пара' not in weekend
+
+
+@pytest.mark.asyncio
+async def test_remaining_pairs_appear_in_telegram_queue_search_and_details(conn, app, monkeypatch):
+    from queue_bot.handlers import common
+    from queue_bot.services.lesson_scheduler import subject_name
+
+    sid = app[2]
+    session = queues.get_session(conn, sid)
+    subjects = app[0]["subjects"]
+    subject, _ = common.session_names(subjects, session)
+    monkeypatch.setattr(schedule, "get_remaining_pairs", lambda conn: {
+        subject_name(subject): {"remaining": 2, "finish_date": "2026-12-03"},
+    })
+    expected = "Залишилось пар: <b>2</b> · остання пара 03.12.2026"
+
+    await send(app, "📋 Усі черги")
+    await send(app, "Показати всі черги")
+    assert expected in app[1].call_args.args[0].text
+    await _click_search(app, f"findq:{sid}")
+    assert expected in app[1].call_args.args[0].text
+
+
+@pytest.mark.asyncio
+async def test_queue_home_shows_results_and_mine_filter_survives_return(conn, app):
+    sid = app[2]
+    other = queues.create_session(conn, 100, 2, 1)
+    queues.join_queue(conn, 1, sid)
+
+    await send(app, 'Черги')
+    action = app[1].call_args.args[0]
+    assert f'findq:{sid}' in str(action.reply_markup) and f'findq:{other}' in str(action.reply_markup)
+    assert 'Показати всі черги' not in str(action.reply_markup)
+
+    await _click_search(app, 'findscope:mine')
+    action = app[1].call_args.args[0]
+    assert action.message_id == 10
+    assert f'findq:{sid}' in str(action.reply_markup) and f'findq:{other}' not in str(action.reply_markup)
+    await _click_search(app, f'findq:{sid}')
+    await send(app, '🔙 До моїх черг')
+    assert (await state(app).get_data())['queue_scope'] == 'mine'
+    assert 'Мої черги' in app[1].call_args.args[0].text
+    await _click_search(app, 'findnew')
+    assert 'Оберіть тип черги' in app[1].call_args.args[0].text

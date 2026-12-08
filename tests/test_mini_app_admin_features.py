@@ -1,4 +1,5 @@
 import base64
+from pathlib import Path
 from io import BytesIO
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -131,6 +132,7 @@ async def test_history_detail_identifies_selected_session_and_rejects_unknown(ad
 @pytest.mark.asyncio
 async def test_replacement_validation_is_atomic_and_recognition_only_drafts(admin_client, conn, monkeypatch):
     from queue_bot.services import recognition, replacements
+    monkeypatch.setattr(replacements, 'get_today_key', lambda: '2026-11-02')
     draft = {'date': '2026-11-02', 'confidence': .9, 'replacements': [{'date': '2026-11-02', 'lesson_number': 2, 'new_subject': 'Алгебра', 'source_note': 'З шапки'}]}
     fake = AsyncMock(return_value=draft)
     monkeypatch.setattr(recognition, 'recognize_replacements_from_images', fake)
@@ -140,6 +142,10 @@ async def test_replacement_validation_is_atomic_and_recognition_only_drafts(admi
     assert replacements.get_replacements(conn, date='2026-11-02') == []
     assert (await post(admin_client, 'replacements', {'action': 'save', 'items': [draft['replacements'][0], {'date': 'oops'}]})).status == 400
     assert replacements.get_replacements(conn, date='2026-11-02') == []
+    past_item = {**draft['replacements'][0], 'date': '2020-11-02'}
+    invalid = await post(admin_client, 'replacements', {'action': 'save', 'items': [past_item]})
+    assert invalid.status == 400 and '02.11.2020' in await invalid.text()
+    assert conn.execute('SELECT COUNT(*) FROM replacements').fetchone()[0] == 0
     assert (await post(admin_client, 'replacements', {'action': 'save', 'items': draft['replacements']})).status == 200
     assert replacements.get_replacements(conn, date='2026-11-02')[0]['new_subject'] == 'Алгебра'
 
@@ -156,16 +162,19 @@ async def test_recognition_rechecks_role_after_network_wait(admin_client, conn, 
 
 
 @pytest.mark.asyncio
-async def test_schedule_import_is_validated_and_exports_saved_data(admin_client):
+async def test_schedule_import_is_validated_and_exports_saved_data(admin_client, conn):
     from queue_bot.services import schedule
     invalid = {'monday': [{'pair': True, 'subject': 'Назва'}]}
     assert (await post(admin_client, 'replacements', {'action': 'import_schedule', 'schedule': invalid})).status == 400
     assert schedule.load_schedule_data()['monday'] == []
     document = {'monday': [{'pair': 2, 'subject': 'Алгебра', 'teachers': [{'name': 'Викладач', 'room': '231'}], 'week_type': 'both'}]}
     assert (await post(admin_client, 'replacements', {'action': 'import_schedule', 'schedule': document, 'filename': '../../untrusted.json'})).status == 200
-    assert schedule.load_schedule_data() == document
+    assert not Path(config.SCHEDULE_PATH).exists()
+    saved = schedule.read_schedule(conn)
+    assert saved["monday"]["numerator"][0]["subject"] == "Алгебра"
+    assert saved["monday"]["denominator"] == saved["monday"]["numerator"]
     downloaded = await admin_client.get('/api/miniapp/admin/manage/replacements?format=schedule&mode=admin', headers=headers(100))
-    assert downloaded.status == 200 and await downloaded.json() == document
+    assert downloaded.status == 200 and await downloaded.json() == saved
     assert 'schedule.json' in downloaded.headers['Content-Disposition']
 
 
@@ -361,3 +370,28 @@ async def test_admin_queue_list_excludes_closed_and_archived_without_deleting_re
         response = await admin_client.get(f'/api/miniapp/admin/manage/history?sid={sid}&mode=admin', headers=headers(100))
         assert response.status == 400
         assert queues.get_session(conn, sid) is not None
+
+
+@pytest.mark.asyncio
+async def test_admin_deletes_queue_and_all_completed_history(admin_client, conn):
+    from queue_bot.services import attendance, swap_requests
+
+    sid = queues.create_session(conn, 100, 1, 1)
+    queues.join_queue(conn, 1, sid)
+    queues.join_queue(conn, 100, sid)
+    queues.join_queue(conn, 101, sid)
+    done, sender, target = queues.get_entries(conn, sid)
+    queues.mark_done(conn, 100, done['id'])
+    attendance.start(conn, 100, sid)
+    swap_requests.create(conn, 100, sender['id'], target['id'])
+    payload = {'action': 'delete', 'session_id': sid}
+    assert (await post(admin_client, 'history', payload, uid=1)).status == 403
+    assert (await post(admin_client, 'history', payload, uid=101)).status == 200
+
+    assert queues.get_session(conn, sid) is None
+    assert not queues.get_entries(conn, sid)
+    assert not queues.get_history(conn, sid)
+    assert attendance.active_run(conn, sid) is None
+    assert conn.execute('SELECT status FROM swap_requests WHERE session_id = ?', (sid,)).fetchone() is None
+    assert queues.create_session(conn, 100, 1, 1) != sid
+    assert (await post(admin_client, 'history', payload, uid=101)).status == 400

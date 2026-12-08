@@ -17,6 +17,7 @@ from queue_bot.handlers.common import (
     format_category_queues_overview,
     format_my_queues_overview,
     format_queue,
+    format_queue_list_pair_plans,
     format_queue_categories_overview,
     format_queues_overview,
     get_category_queues_reply_menu,
@@ -35,13 +36,14 @@ from queue_bot.handlers.common import (
     notify_swap_wishes,
     paginate,
     queue_label,
+    queue_button_label,
     session_names,
     show,
 )
 from queue_bot.services import admins, queues, users, swap_requests, queue_navigation
 from queue_bot.services.errors import BotError
 from queue_bot.handlers.completions import CompletionFlow, begin_completion, receive_passed_labs, passed_selection_callback
-from queue_bot.services import lab_catalog
+from queue_bot.services import lab_catalog, schedule
 from queue_bot.handlers.lab_counts import (
     LAB_COUNT_BUTTON, TIME_BUTTON, LabCountFlow, ask_lab_count, ask_planned_minutes,
     begin_lab_count, receive_lab_count, receive_planned_minutes, lab_selection_callback,
@@ -93,9 +95,14 @@ async def open_queue_screen(message: Message, conn, subjects, session_id: int, n
     session = get_session_or_fail(conn, session_id)
     entries = queues.get_entries(conn, session_id)
     uid = telegram_id if telegram_id is not None else message.from_user.id
+    from queue_bot.services.subgroups import require_queue_access
+    require_queue_access(conn, uid, session)
     is_adm = admins.is_admin(conn, uid)
     from queue_bot.services import attendance
-    text = '👤 <b>Режим студента</b>\n\n' + format_queue(subjects, session, entries, uid, lesson=attendance.view(conn, session_id, uid))
+    text = '👤 <b>Режим студента</b>\n\n' + format_queue(
+        subjects, session, entries, uid, lesson=attendance.view(conn, session_id, uid),
+        pair_plans=schedule.read_queue_pair_plans(conn), conn=conn,
+    )
     from queue_bot.handlers.attendance import lesson_summary, screen_keyboard
     text += lesson_summary(conn, session_id, uid)
     if note:
@@ -103,8 +110,8 @@ async def open_queue_screen(message: Message, conn, subjects, session_id: int, n
     in_queue = queues.get_user_position(conn, uid, session_id) is not None
     origin = queue_navigation.return_to(conn, uid, session_id)
     markup = get_queue_view_reply_menu(is_admin=is_adm,
-        back_text='🔙 До моїх черг' if origin['source'] == 'my' else '🔙 До черг',
-        can_edit_labs=in_queue and session['status'] != 'archived' and bool(lab_catalog.labs_for_session(session)))
+        back_text='🔙 До моїх черг' if origin['source'] in ('my', 'search_my') else '🔙 До черг',
+        can_edit_labs=in_queue and session['status'] != 'archived' and bool(lab_catalog.labs_for_session(session, conn=conn)))
     from queue_bot.handlers import queue_messages
     controls = screen_keyboard(conn, session_id, uid)
     if refresh and await queue_messages.refresh(message, conn, uid, session_id, 'student', text,
@@ -150,19 +157,7 @@ async def student_queue_button_filter(message: Message, state: FSMContext) -> bo
 @router.message(F.text.in_({"📋 Усі черги", "🔍 Переглянути черги", "📋 Стати в чергу"}), StateFilter("*"))
 async def view_all_queues(message: Message, state: FSMContext, conn, subjects):
     await state.clear()
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    if not sessions:
-        await message.answer(
-            "Активних черг зараз немає.",
-            reply_markup=get_reply_menu(conn, message.from_user.id),
-        )
-        return
-    await state.set_state(StudentFlow.browsing_queues)
-    await state.update_data(category=None, page=1)
-    await state.update_data(queue_search=True, query='')
-    await message.answer(
-        'Пошук черги\nНапишіть назву предмета, її частину або скорочення, наприклад КПЗ. Можна також шукати за викладачем. Або натисніть «Показати всі черги».',
-        reply_markup=make_reply_keyboard([['Показати всі черги'], ['🏠 Головне меню']]))
+    await show_queue_search(message, state, conn, subjects)
 
 
 def search_sessions(sessions, subjects, query):
@@ -179,14 +174,21 @@ def search_sessions(sessions, subjects, query):
     return sorted(result, key=lambda item: queue_label(subjects, item).casefold())
 
 
-async def show_queue_search(message, state, conn, subjects, query='', page=1):
-    sessions = search_sessions(queues.list_sessions(conn, ('open', 'closed')), subjects, query)
+async def show_queue_search(message, state, conn, subjects, query='', page=1, *, scope='all', callback=None):
+    uid = callback.from_user.id if callback else message.from_user.id
+    available = queues.list_student_sessions(conn, uid, mine=True) if scope == 'mine' else queues.list_student_sessions(conn, uid)
+    sessions = search_sessions(available, subjects, query)
     pages = max(1, (len(sessions) + 4) // 5)
     page = max(1, min(page, pages))
     await state.set_state(StudentFlow.browsing_queues)
-    await state.update_data(queue_search=True, query=query, page=page)
-    rows = [[InlineKeyboardButton(text=queue_label(subjects, item), callback_data=f'findq:{item["id"]}')]
-            for item in sessions[(page-1)*5:page*5]]
+    await state.update_data(queue_search=True, query=query, page=page, queue_scope=scope, ui_mode='student')
+    page_sessions = sessions[(page-1)*5:page*5]
+    rows = []
+    for item in page_sessions:
+        label = queue_button_label(subjects, item)
+        if scope == 'mine' and (position := queues.get_user_position(conn, uid, item['id'])):
+            label += f' · №{position}'
+        rows.append([InlineKeyboardButton(text=label, callback_data=f'findq:{item["id"]}')])
     nav = []
     if page > 1:
         nav.append(InlineKeyboardButton(text='Попередні', callback_data=f'findpage:{page-1}'))
@@ -194,24 +196,51 @@ async def show_queue_search(message, state, conn, subjects, query='', page=1):
         nav.append(InlineKeyboardButton(text='Наступні', callback_data=f'findpage:{page+1}'))
     if nav:
         rows.append(nav)
-    title = ('Пошук: ' + html.escape(query)) if query else 'Усі черги'
-    text = f'{title}\nЗнайдено: {len(sessions)}. Сторінка {page} із {pages}.\nОберіть чергу під цим повідомленням або напишіть інший запит.' if sessions else 'Нічого не знайдено. Спробуйте частину назви предмета або прізвище викладача.'
-    await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None)
+    rows.append([InlineKeyboardButton(text=('✓ ' if scope == key else '') + label, callback_data=f'findscope:{key}')
+                 for key, label in (('mine', 'Мої'), ('all', 'Усі'))])
+    rows.append([InlineKeyboardButton(text='➕ Створити чергу', callback_data='findnew')])
+    title = 'Мої черги' if scope == 'mine' else 'Усі черги'
+    lines = [f'<b>{title}</b>']
+    profile = users.get_user(conn, uid)
+    if profile and profile['subgroup']:
+        lines.append(f'👥 Ваша підгрупа: {profile["subgroup"]} · КПЗ-{profile["subgroup"]}')
+    if query:
+        lines.append(f'Пошук · {html.escape(query)}')
+    if sessions:
+        if pages > 1:
+            lines.append(f'Сторінка {page} із {pages}')
+        if summaries := format_queue_list_pair_plans(conn, page_sessions, subjects):
+            lines.append(summaries)
+    elif query:
+        lines.append('Нічого не знайдено.')
+    else:
+        lines.append('Ви ще не записані в жодну чергу.' if scope == 'mine' else 'Активних черг зараз немає.')
+    lines.append('Напишіть назву предмета, скорочення або прізвище викладача для пошуку.')
+    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+    text = '\n'.join(lines)
+    if callback:
+        await show(callback, text, markup)
+    else:
+        await message.answer(text, reply_markup=markup)
 
 
+@router.callback_query(F.message.chat.type == 'private', F.data.in_({'findscope:mine', 'findscope:all', 'findnew'}))
 @router.callback_query(F.data.startswith('findpage:'))
 async def queue_search_page(callback, state, conn, subjects):
     data = await state.get_data()
     if not data.get('queue_search'):
-        await callback.answer('Відкрийте пошук черг знову.', show_alert=True)
-        return
-    try:
-        page = int(callback.data.split(':')[1])
-    except ValueError:
-        await callback.answer('Невідома сторінка.', show_alert=True)
+        await callback.answer('Відкрийте список черг знову.', show_alert=True)
         return
     await callback.answer()
-    await show_queue_search(callback.message, state, conn, subjects, data.get('query', ''), page)
+    if callback.data == 'findnew':
+        await start_open_queue(callback.message, state, conn, subjects)
+        return
+    action, value = callback.data.split(':', 1)
+    if action == 'findscope':
+        await show_queue_search(callback.message, state, conn, subjects, scope=value, callback=callback)
+    elif value.isdigit():
+        await show_queue_search(callback.message, state, conn, subjects, data.get('query', ''), int(value),
+                                scope=data.get('queue_scope', 'all'), callback=callback)
 
 
 @router.callback_query(F.data.startswith('findq:'))
@@ -226,7 +255,8 @@ async def queue_search_select(callback, state, conn, subjects):
         await callback.answer('Ця черга більше недоступна.', show_alert=True)
         return
     data = await state.get_data()
-    queue_navigation.remember(conn, callback.from_user.id, sid, 'search', data.get('page', 1), query=data.get('query', ''))
+    scope = 'search_my' if data.get('queue_scope') == 'mine' else 'search'
+    queue_navigation.remember(conn, callback.from_user.id, sid, scope, data.get('page', 1), query=data.get('query', ''))
     await state.clear()
     await state.update_data(session_id=sid)
     await callback.answer()
@@ -258,7 +288,7 @@ async def open_queue_category(message: Message, state: FSMContext, conn, subject
         await view_all_queues(message, state, conn, subjects)
         return
 
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     lessons, consults, coursework = categorize_sessions(sessions, subjects)
     cat_map = {
         "lessons": lessons,
@@ -283,7 +313,7 @@ async def open_queue_category(message: Message, state: FSMContext, conn, subject
 @router.message(F.text == "👥 Мої черги", StateFilter("*"))
 async def my_queues(message: Message, state: FSMContext, conn, subjects, page=1):
     await state.clear()
-    sessions = queues.list_user_sessions(conn, message.from_user.id)
+    sessions = queues.list_student_sessions(conn, message.from_user.id, mine=True)
     page = max(1, min(page, (len(sessions) + 7) // 8 or 1))
     await state.set_state(StudentFlow.browsing_my_queues)
     await state.update_data(page=page)
@@ -304,7 +334,7 @@ async def my_queues(message: Message, state: FSMContext, conn, subjects, page=1)
 async def paginate_all_queues(message: Message, state: FSMContext, conn, subjects):
     data = await state.get_data()
     category = data.get("category")
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     if not category:
         lessons, consults, coursework = categorize_sessions(sessions, subjects)
         text = format_queue_categories_overview(len(lessons), len(consults), len(coursework))
@@ -332,7 +362,7 @@ async def paginate_all_queues(message: Message, state: FSMContext, conn, subject
 
 @router.message(StudentFlow.browsing_my_queues, F.text.in_({"⬅️", "➡️"}))
 async def paginate_my_queues(message: Message, state: FSMContext, conn, subjects):
-    sessions = queues.list_user_sessions(conn, message.from_user.id)
+    sessions = queues.list_student_sessions(conn, message.from_user.id, mine=True)
     data = await state.get_data()
     page = data.get("page", 1)
     page = (page - 1) if message.text == "⬅️" else (page + 1)
@@ -348,10 +378,11 @@ async def paginate_my_queues(message: Message, state: FSMContext, conn, subjects
 async def refresh_all_queues_list(message: Message, state: FSMContext, conn, subjects):
     data = await state.get_data()
     if data.get('queue_search'):
-        await show_queue_search(message, state, conn, subjects, data.get('query', ''), data.get('page', 1))
+        await show_queue_search(message, state, conn, subjects, data.get('query', ''), data.get('page', 1),
+                                scope=data.get('queue_scope', 'all'))
         return
     category = data.get("category")
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     if not sessions:
         await state.clear()
         await message.answer("Активних черг немає.", reply_markup=get_reply_menu(conn, message.from_user.id))
@@ -382,7 +413,7 @@ async def refresh_all_queues_list(message: Message, state: FSMContext, conn, sub
 
 @router.message(F.text.in_({"🔄 Оновити список", "🔄 Оновити"}), StudentFlow.browsing_my_queues)
 async def refresh_my_queues_list(message: Message, state: FSMContext, conn, subjects):
-    sessions = queues.list_user_sessions(conn, message.from_user.id)
+    sessions = queues.list_student_sessions(conn, message.from_user.id, mine=True)
     data = await state.get_data()
     page = data.get("page", 1)
     if not sessions:
@@ -413,7 +444,7 @@ async def open_coursework_group(message: Message, state: FSMContext, conn, subje
         raw = raw.removeprefix(prefix)
     cw_name = raw.strip()
 
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     cw_sessions = [s for s in sessions if session_names(subjects, s)[0].lower() == cw_name.lower()]
     if not cw_sessions:
         cw_sessions = [s for s in sessions if "курсов" in session_names(subjects, s)[0].lower()]
@@ -448,7 +479,7 @@ async def open_coursework_group(message: Message, state: FSMContext, conn, subje
 async def paginate_coursework_queues(message: Message, state: FSMContext, conn, subjects):
     data = await state.get_data()
     cw_name = data.get("coursework_name", "Курсова робота з КПЗ")
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     page = data.get("page", 1)
     page = (page - 1) if message.text == "⬅️" else (page + 1)
     await state.update_data(page=page)
@@ -462,7 +493,7 @@ async def paginate_coursework_queues(message: Message, state: FSMContext, conn, 
 async def refresh_coursework_queues_list(message: Message, state: FSMContext, conn, subjects):
     data = await state.get_data()
     cw_name = data.get("coursework_name", "Курсова робота з КПЗ")
-    sessions = queues.list_sessions(conn, ("open", "closed"))
+    sessions = queues.list_student_sessions(conn, message.from_user.id)
     page = data.get("page", 1)
     await message.answer(
         f"Список черг для «{html.escape(cw_name)}» оновлено 👇",
@@ -474,12 +505,13 @@ async def refresh_coursework_queues_list(message: Message, state: FSMContext, co
 async def back_to_queues_list(message: Message, state: FSMContext, conn, subjects):
     sid = (await state.get_data()).get('session_id')
     origin = queue_navigation.return_to(conn, message.from_user.id, sid) if sid else {}
+    if origin.get('source') in ('search', 'search_my'):
+        await state.clear()
+        await show_queue_search(message, state, conn, subjects, origin.get('query', ''), origin.get('page', 1),
+                                scope='mine' if origin['source'] == 'search_my' else 'all')
+        return
     if message.text == '🔙 До моїх черг' or (message.text != '🔙 До категорій' and origin.get('source') == 'my'):
         await my_queues(message, state, conn, subjects, page=origin.get('page', 1))
-        return
-    if origin.get('source') == 'search':
-        await view_all_queues(message, state, conn, subjects)
-        await show_queue_search(message, state, conn, subjects, origin.get('query', ''), origin.get('page', 1))
         return
     await view_all_queues(message, state, conn, subjects)
 
@@ -488,7 +520,7 @@ async def back_to_queues_list(message: Message, state: FSMContext, conn, subject
 async def select_queue_by_button(message: Message, state: FSMContext, conn, subjects):
     session = find_session_by_label(conn, subjects, message.text)
     if not session:
-        sessions = queues.list_sessions(conn, ("open", "closed"))
+        sessions = queues.list_student_sessions(conn, message.from_user.id)
         lessons, consults, coursework = categorize_sessions(sessions, subjects)
         await message.answer(
             "⚠️ Чергу не знайдено або її закрито. Оберіть категорію активних черг 👇",
@@ -514,7 +546,8 @@ async def queue_search_text_filter(message, state):
 @router.message(StudentFlow.browsing_queues, queue_search_text_filter)
 async def queue_search_text(message, state, conn, subjects):
     query = '' if message.text == 'Показати всі черги' else message.text.strip()[:256]
-    await show_queue_search(message, state, conn, subjects, query)
+    data = await state.get_data()
+    await show_queue_search(message, state, conn, subjects, query, scope=data.get("queue_scope", "all"))
 
 
 # ---------- Дії всередині черги ----------
@@ -551,7 +584,7 @@ async def show_queue_actions(message: Message, state: FSMContext, conn):
     ready_to_swap = queues.is_ready_to_swap(conn, message.from_user.id, session_id) if is_in_queue else False
     markup = get_queue_actions_reply_menu(
         is_in_queue, is_open=is_open, can_pick_number=can_pick, swap_wish=swap_wish, ready_to_swap=ready_to_swap,
-        labs_available=bool(lab_catalog.labs_for_session(session)),
+        labs_available=bool(lab_catalog.labs_for_session(session, conn=conn)),
         consultation=session['queue_type'] == 'consultation' or session['subject_id'] == 7,
     )
     await message.answer("⚙️ <b>Оберіть дію:</b>", reply_markup=markup)
@@ -685,7 +718,10 @@ async def mark_passed(message: Message, state: FSMContext, conn, subjects):
     session_id = await ensure_session_id(message, state)
     if not session_id:
         return
-    await begin_completion(message, state, conn, session_id, subjects=subjects)
+    await begin_completion(
+        message, state, conn, session_id, subjects=subjects,
+        end_consultation=message.text == '✅ Завершити консультацію',
+    )
 
 
 @router.message(F.text.in_({"❌ Не здав", "не здав", "не здала"}), not_admin_state_filter)
@@ -1481,7 +1517,12 @@ async def new_queue_subject_selected(message: Message, state: FSMContext, conn, 
         return
 
     await state.set_state(StudentFlow.creating_queue_teacher)
-    rows = [[f"👨‍🏫 {matched_sub['name']} — {t['name']}"] for t in matched_sub["teachers"]]
+    from queue_bot.services.subgroups import available_to
+    user = users.get_user(conn, message.from_user.id)
+    subgroup = user['subgroup'] if user else None
+    teachers = [t for t in matched_sub['teachers'] if admins.is_admin(conn, message.from_user.id)
+                or available_to({'subject_id': matched_sub['id'], 'teacher_id': t['id']}, subgroup)]
+    rows = [[f"👨‍🏫 {matched_sub['name']} — {t['name']}"] for t in teachers]
     rows.append(["💡 Додати предмет / викладача"])
     rows.append(["🔙 Назад", "🏠 Головне меню"])
     await message.answer(f"Оберіть викладача для предмета «{matched_sub['name']}» 👇", reply_markup=make_reply_keyboard(rows))
@@ -1565,7 +1606,7 @@ async def legacy_view_queue(callback: CallbackQuery, conn, subjects, state: FSMC
     await state.update_data(session_id=session_id)
     with suppress(Exception):
         await callback.message.delete()
-    await open_queue_screen(callback.message, conn, subjects, session_id)
+    await open_queue_screen(callback.message, conn, subjects, session_id, telegram_id=callback.from_user.id)
 
 
 @router.callback_query(F.data.startswith(("sd:", "sn:")))
@@ -1580,7 +1621,7 @@ async def legacy_button_finish(callback: CallbackQuery, conn, subjects, state: F
     note = "✅ <b>Здачу зараховано</b>\n\nВас знято з черги." if passed else "❌ <b>Позначено: не здав</b>"
     with suppress(Exception):
         await callback.message.delete()
-    await open_queue_screen(callback.message, conn, subjects, session_id, note=note)
+    await open_queue_screen(callback.message, conn, subjects, session_id, note=note, telegram_id=callback.from_user.id)
 
 
 @router.callback_query(F.data.startswith("lv:"))

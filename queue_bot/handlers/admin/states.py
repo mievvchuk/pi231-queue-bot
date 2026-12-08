@@ -9,12 +9,10 @@ class AdminPanelState(StatesGroup):
     in_settings_menu = State()
     in_schedule_menu = State()
     select_queue_for_view = State()
-    select_queue_for_add_student = State()
-    select_queue_for_order = State()
     select_queue_for_close = State()
     select_subject_for_report = State()
     add_student_names = State()
-    confirm_finish_queue = State()
+    confirm_queue_deletion = State()
 
 
 
@@ -32,6 +30,8 @@ class AdminUserState(StatesGroup):
 
 class AdminSubjectsState(StatesGroup):
     in_menu = State()
+    picking_pair_plan = State()
+    entering_pair_plan = State()
     select_subject_for_teacher = State()
     entering_teacher_name = State()
     entering_new_subject_name = State()

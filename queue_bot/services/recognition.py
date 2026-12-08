@@ -1,12 +1,15 @@
-import asyncio
 import base64
 import json
 import logging
 import math
 import re
+from calendar import monthrange
+from datetime import date
+
 import aiohttp
 
 from queue_bot import config
+from queue_bot.services import replacements, schedule
 from queue_bot.services.errors import BotError, UnreadableTable
 from queue_bot.services.schedule_notes import normalize_group, resolve_header_notes
 
@@ -39,9 +42,22 @@ TEACHER_EXPANSIONS = {
 }
 
 
+def _pair_from_start_time(text: str) -> int | None:
+    match = re.fullmatch(r"(\d{1,2})\s*:\s*(\d{2})", text.strip())
+    if not match:
+        return None
+    start_time = f"{int(match[1]):02d}:{int(match[2]):02d}"
+    for pair, (start, _) in schedule.PAIR_TIMES.items():
+        if start_time == start:
+            return pair
+    raise BotError(f"Час {start_time} не збігається з початком жодної пари в розкладі дзвінків. Внесіть заміну вручну.")
+
+
 def normalize_lesson_pair(raw_num, lessons_str: str = "") -> int:
-    """Перетворює номери уроків (наприклад 1-2, 3-4, 5-6, 7-8) на номер пари (1, 2, 3, 4)."""
+    """Перетворює номери уроків або час початку на номер пари."""
     text = str(lessons_str or raw_num or "").strip()
+    if (pair := _pair_from_start_time(text)) is not None:
+        return pair
     if "1-2" in text:
         return 1
     if "3-4" in text:
@@ -69,8 +85,11 @@ def normalize_lesson_pair(raw_num, lessons_str: str = "") -> int:
 
 
 def lesson_pairs(hours) -> list[int]:
-    """Academic hours from the '№' column to pairs: '1-2' -> [1], '3-6' -> [2, 3], '9-10' -> [5]."""
-    numbers = [int(x) for x in re.findall(r"\d+", str(hours or ""))]
+    """Convert academic hours or a start time from the '№' column to lesson pairs."""
+    text = str(hours or "")
+    if (pair := _pair_from_start_time(text)) is not None:
+        return [pair]
+    numbers = [int(x) for x in re.findall(r"\d+", text)]
     if not numbers or len(numbers) > 2:
         return []
     first, last = (numbers[0] + 1) // 2, max(numbers) // 2 or 1
@@ -126,13 +145,51 @@ def rows_to_replacements(rows: list[dict], group_name: str) -> list[dict]:
     return picked
 
 
-# 'Немає пари', 'Нема пари', 'Пари немає' and OCR-damaged 'Немає паон'.
+# Includes transcription variants such as 'Немає паон'.
 NO_LESSON = re.compile(r"^\s*(нема\w*\s+па\w*|пар\w*\s+нема\w*)\s*\.?\s*$", re.IGNORECASE)
 
 
 ORDINALS = (("перш", 1), ("друг", 2), ("трет", 3), ("четверт", 4), ("п'ят", 5))
 DAY_STEMS = (("понеділ", "monday"), ("вівтор", "tuesday"), ("серед", "wednesday"), ("четвер", "thursday"),
              ("п'ятниц", "friday"), ("субот", "saturday"), ("неділ", "sunday"))
+
+MONTHS = ('січ', 'лют', 'берез', 'квіт', 'трав', 'черв', 'лип', 'серп', 'верес', 'жовт', 'листоп', 'груд')
+FOLD = str.maketrans('іїйєґ’ʼ`', "иииег'''")
+
+
+def _fold_header(text: str) -> str:
+    return text.lower().translate(FOLD)
+
+
+def parse_date(lines: list[str]) -> str | None:
+    """Date from the title, checked against the weekday line: a dropped digit ('4' for '14')
+    is recovered only when exactly one day of that month fits both."""
+    text = _fold_header(' '.join(lines))
+    # A schedule announcement names the SOURCE weekday, not the photo's date.
+    # Only title/weekday lines may validate the target date.
+    weekday_text = ' '.join(_fold_header(line) for line in lines
+                            if not re.search(r'пар|чергов|викладач', _fold_header(line)))
+    weekday = next((i for i, (stem, _) in enumerate(DAY_STEMS) if _fold_header(stem) in weekday_text), None)
+    m = re.search(r'(\d{1,2})\s*([^\W\d_]+)\s*(\d\d[\dбзо]{2})', text)  # '202бр.'
+    month = next((i for i, stem in enumerate(MONTHS, 1) if m and m[2].startswith(_fold_header(stem))), None)
+    if month:
+        day, year = m[1], m[3].translate(str.maketrans('бзо', '630'))
+    else:
+        numeric = re.search(r'(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)', text)
+        if not numeric:
+            return None
+        day, month, year = numeric[1], int(numeric[2]), numeric[3]
+    year = int(year)
+    if not year or not 1 <= month <= 12:
+        return None
+    days = [date(year, month, d) for d in range(1, monthrange(year, month)[1] + 1)]
+    exact = [d for d in days if d.day == int(day)]
+    if weekday is None:
+        return exact[0].isoformat() if exact else None
+    if exact and exact[0].weekday() == weekday:
+        return exact[0].isoformat()
+    fits = [d for d in days if d.weekday() == weekday and day in str(d.day)]
+    return fits[0].isoformat() if len(fits) == 1 else None
 
 
 def _pair_word(token: str):
@@ -170,7 +227,6 @@ def apply_parsed_notes(result: dict, date_str: str) -> None:
     week = result.get("headerWeekType")
     if week not in ("numerator", "denominator"):
         try:
-            from datetime import date
             from queue_bot.services.schedule import get_week_type
             week = get_week_type(date.fromisoformat(date_str))
         except (ValueError, TypeError):
@@ -179,7 +235,7 @@ def apply_parsed_notes(result: dict, date_str: str) -> None:
              for n in result[key] if isinstance(n, str)]
     parsed = [o for o in (parse_header_note(n, week) for n in notes) if o]
     if not parsed:
-        # OCR may split a full-width announcement across several lines.
+        # A transcript may split a full-width announcement across several lines.
         combined_text = ' '.join(dict.fromkeys(notes))
         references = re.findall(r'(?:за|по|згідно\s+з)\s+розклад', combined_text, re.I)
         combined = parse_header_note(combined_text, week) if len(references) == 1 else None
@@ -250,25 +306,95 @@ def enlarge(image: bytes, target: int = 2400) -> bytes:
     return out.getvalue()
 
 
+def _header_crop(image: bytes) -> bytes | None:
+    """Isolate the title so the provider can read the year at a larger scale."""
+    from io import BytesIO
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(BytesIO(image)) as source:
+            if source.width * source.height > 20_000_000:
+                return None
+            source = ImageOps.exif_transpose(source)
+            header = source.crop((0, 0, source.width, max(1, source.height * 15 // 100))).convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    scale = min(3, 1600 / header.width)
+    header = header.resize((max(1, round(header.width * scale)), max(1, round(header.height * scale))),
+                           Image.Resampling.LANCZOS)
+    out = BytesIO()
+    header.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+def _vision_message(prompt, images, provider_name):
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": prompt},
+            *[{
+                "type": "image_url",
+                "image_url": {"url": 'data:image/jpeg;base64,' + base64.b64encode(part).decode('ascii'),
+                              **({"detail": "high"} if provider_name == "OpenAI" else {})},
+            } for part in images],
+        ],
+    }
+
+
+async def _request_vision(url, headers, payload, provider_name, model_name):
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)) as resp:
+                if resp.status != 200:
+                    err_body = await resp.text()
+                    log.error(f"{provider_name} API error {resp.status}: {err_body}")
+                    reasons = {
+                        401: "ключ RECOGNITION_API_KEY недійсний або видалений",
+                        402: "на балансі провайдера (OpenRouter) закінчились кошти — поповніть кредити",
+                        403: "ключу заборонено доступ до цієї моделі",
+                        404: f"модель {model_name} не знайдено — перевірте {provider_name.upper()}_MODEL",
+                        410: f"модель {model_name} знято з {provider_name} — вкажіть актуальну в {provider_name.upper()}_MODEL",
+                        429: "перевищено ліміт запитів, повторю пізніше",
+                    }
+                    reason = reasons.get(resp.status, "спробуйте пізніше або надішліть чіткіше фото")
+                    raise BotError(f"Помилка {provider_name} API ({resp.status}): {reason}.")
+                data = await resp.json()
+                choice = data["choices"][0]
+                content = choice["message"].get("content")
+                if not content:
+                    log.error("%s returned no content (finish_reason=%s, reasoning=%s chars)", provider_name,
+                              choice.get("finish_reason"), len(choice["message"].get("reasoning_content") or ""))
+                    hint = ("модель витратила весь ліміт RECOGNITION_MAX_TOKENS на міркування — збільште його "
+                            "або оберіть модель без режиму міркування" if choice.get("finish_reason") == "length"
+                            else "модель повернула порожню відповідь")
+                    raise BotError(f"{provider_name} не повернув таблицю: {hint}.")
+                # Without JSON mode some models wrap the answer in ```json fences.
+                fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.DOTALL)
+                return json.loads(fenced[1] if fenced else content)
+    except BotError:
+        raise
+    except Exception as e:
+        log.exception(f"Error calling {provider_name} API for recognition: {e}")
+        raise BotError(f"Не вдалося обробити зображення: {e}")
+
+
 async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, allow_empty: bool) -> dict:
     api_key = config.RECOGNITION_API_KEY
     if not api_key:
-        raise BotError(
-            "⚠️ Розпізнавання через ШІ не налаштовано (немає RECOGNITION_API_KEY в .env).\n"
-            "Встановіть RECOGNITION_PROVIDER=ocr, щоб читати таблиці без ШІ."
-        )
+        raise BotError("⚠️ Для розпізнавання замін через ШІ потрібен RECOGNITION_API_KEY.")
     url, model_name, provider_name = config.recognition_settings()
     # Nemotron VL picked another group's row or nothing when asked for one group, so NVIDIA always copies the table.
     whole_table = provider_name == "NVIDIA" or config.RECOGNITION_MAX_TOKENS >= WHOLE_TABLE_MIN_TOKENS
     # A 54-row table took ~1600 output tokens; keep headroom even if an old 900 limit is still set.
     max_tokens = max(config.RECOGNITION_MAX_TOKENS, 4096) if whole_table else config.RECOGNITION_MAX_TOKENS
+    originals = images
     if whole_table:
         images = [enlarge(part) for part in images]
         rows_rule = (
             "Перепиши в rows ВСЮ таблицю дослівно, рядок за рядком згори донизу, нічого не пропускаючи і нічого не вигадуючи.\n"
             "Кожен рядок — масив із 6 рядків: [Група, №, Кого замінили, Предмет, Викладач, Ауд.]. Порожня (об'єднана) клітинка — \"\".\n"
             "Клітинку 'Група' переписуй як є, навіть якщо в ній кілька груп через кому (наприклад 'КІ-231,233, ПІ-231,232').\n"
-            "№ — текст стовпця без змін ('1-2', '3-6', '9-10'): це академічні години, НЕ номер пари. Предмет дослівно, скорочення не розшифровуй.\n"
+            "№ — текст стовпця без змін: академічні години ('1-2', '3-6', '9-10') або час початку ('8:30', '11:50'). Предмет дослівно, скорочення не розшифровуй.\n"
         )
         rows_template = '  "rows": [["<група або порожньо>", "<№>", "<кого замінили>", "<предмет>", "<викладач>", "<ауд.>"]]\n'
         rows_scope = "rows — усі рядки таблиці."
@@ -277,7 +403,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
             f"Знайди рядок, у клітинці 'Група' якого написано саме {group_name}. Перепиши в rows дослівно цей рядок і всі рядки ОДРАЗУ під ним, "
             "у яких клітинка 'Група' порожня (об'єднана), до першого рядка з іншою групою. Інші групи не переписуй. Нічого не вигадуй.\n"
             f"- group: для першого рядка '{group_name}', для наступних об'єднаних — порожній рядок \"\".\n"
-            "- lessons: текст стовпця '№' без змін (наприклад '1-2', '3-6', '9-10'). Це академічні години, НЕ номер пари.\n"
+            "- lessons: текст стовпця '№' без змін: академічні години ('1-2', '3-6', '9-10') або час початку ('8:30', '11:50').\n"
             "- replaced: 'Кого замінили' або \"\"; subject: 'Предмет' дослівно (скорочення не розшифровуй); teacher: 'Викладач'; room: 'Ауд.'.\n"
             f"Групу {group_name} не плутай з КІ-231, ПІ-241, ПІ-232 тощо: збіг має бути повний. Якщо такого рядка немає — rows=[].\n"
         )
@@ -290,6 +416,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         "Може бути 1 або 2 фото ЧАСТИН ОДНІЄЇ таблиці. Розглянь усі зображення разом незалежно від порядку. Дата і примітки можуть бути на одному фото, а рядки групи — на іншому.\n"
         "Використай спільну дату й загальні примітки для всіх частин. Не дублюй рядки чи примітки, якщо частини перекриваються. Якщо на фото різні дати/таблиці або суперечливі примітки, повідом це через unparsedNotes і не об'єднуй їх навмання.\n"
         "Таблиця має стовпці: Група | № | Кого замінили | Предмет | Викладач | Ауд.\n"
+        "Фото може бути фрагментом без шапки. Включай також рядки іспитів і консультацій.\n"
         + rows_rule +
         "У notes перепиши дослівно кожен рядок тексту НАД таблицею (крім назви 'Заміни в розкладі ...' та чергового викладача).\n"
         "У headerWeekType вкажи numerator/denominator за словом чисельник/знаменник у шапці або null.\n\n"
@@ -340,20 +467,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
     }
     payload = {
         "model": model_name,
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    *[{
-                        "type": "image_url",
-                        # Dense tables are unreadable at the default downscaled resolution.
-                        "image_url": {"url": 'data:image/jpeg;base64,' + base64.b64encode(part).decode('ascii'),
-                                      **({"detail": "high"} if provider_name == "OpenAI" else {})},
-                    } for part in images],
-                ],
-            }
-        ],
+        "messages": [_vision_message(prompt, images, provider_name)],
         # NVIDIA vision models may reject JSON mode; the prompt already demands bare JSON.
         **({} if provider_name == "NVIDIA" else {"response_format": {"type": "json_object"}}),
         # Nemotron reasoning models otherwise spend the whole max_tokens thinking and return content=null.
@@ -363,46 +477,36 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         "max_tokens": max_tokens,
     }
 
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)) as resp:
-                if resp.status != 200:
-                    err_body = await resp.text()
-                    log.error(f"{provider_name} API error {resp.status}: {err_body}")
-                    reasons = {
-                        401: "ключ RECOGNITION_API_KEY недійсний або видалений",
-                        402: "на балансі провайдера (OpenRouter) закінчились кошти — поповніть кредити",
-                        403: "ключу заборонено доступ до цієї моделі",
-                        404: f"модель {model_name} не знайдено — перевірте {provider_name.upper()}_MODEL",
-                        410: f"модель {model_name} знято з {provider_name} — вкажіть актуальну в {provider_name.upper()}_MODEL",
-                        429: "перевищено ліміт запитів, повторю пізніше",
-                    }
-                    reason = reasons.get(resp.status, "спробуйте пізніше або надішліть чіткіше фото")
-                    raise BotError(f"Помилка {provider_name} API ({resp.status}): {reason}.")
-                data = await resp.json()
-                choice = data["choices"][0]
-                content = choice["message"].get("content")
-                if not content:
-                    log.error("%s returned no content (finish_reason=%s, reasoning=%s chars)", provider_name,
-                              choice.get("finish_reason"), len(choice["message"].get("reasoning_content") or ""))
-                    hint = ("модель витратила весь ліміт RECOGNITION_MAX_TOKENS на міркування — збільште його "
-                            "або оберіть модель без режиму міркування" if choice.get("finish_reason") == "length"
-                            else "модель повернула порожню відповідь")
-                    raise BotError(f"{provider_name} не повернув таблицю: {hint}.")
-                # Without JSON mode some models wrap the answer in ```json fences.
-                fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.DOTALL)
-                result = json.loads(fenced[1] if fenced else content)
-    except BotError:
-        raise
-    except Exception as e:
-        log.exception(f"Error calling {provider_name} API for recognition: {e}")
-        raise BotError(f"Не вдалося обробити зображення: {e}")
-    if isinstance(result, dict) and result.get("dateText"):
-        # Models mix up month names ('17 листопада' came back as 2026-10-17); the words on the photo decide.
-        from queue_bot.services.table_ocr import parse_date
-        written = parse_date([str(result["dateText"])])
-        if written:
+    result = await _request_vision(url, headers, payload, provider_name, model_name)
+    if isinstance(result, dict):
+        date_text = result.get("dateText")
+        if isinstance(date_text, str) and (written := parse_date(date_text.splitlines())):
             result["date"] = written
+        try:
+            replacements.validate_publication_date(result.get("date"))
+        except BotError:
+            crops = [crop for image in originals if (crop := _header_crop(image))]
+            if crops:
+                check = {
+                    **payload,
+                    "messages": [_vision_message(
+                        'Перепиши дослівно дату та день тижня з назви таблиці на збільшеному фрагменті. '
+                        'Уважно звір усі чотири цифри року. Читай лише надрукований заголовок, '
+                        'не відновлюй відсутні цифри за календарем. Якщо дата нерозбірлива або '
+                        'фрагменти мають різні дати, поверни {"dateText": null}. '
+                        'Інакше поверни лише JSON {"dateText": "<дослівний заголовок із датою і днем тижня>"}.',
+                        crops, provider_name,
+                    )],
+                    "max_tokens": 160,
+                }
+                try:
+                    checked = await _request_vision(url, headers, check, provider_name, model_name)
+                except BotError:
+                    log.warning("Could not re-read the replacement table header via %s", provider_name)
+                else:
+                    text = checked.get("dateText") if isinstance(checked, dict) else None
+                    if isinstance(text, str) and (written := parse_date(text.splitlines())):
+                        result["date"] = written
     if whole_table and isinstance(result, dict) and isinstance(result.get("rows"), list):
         result["rows"] = [dict(zip(ROW_FIELDS, (" ".join(str(cell or "").split()) for cell in row))) if isinstance(row, list) else row
                           for row in result["rows"]]
@@ -412,12 +516,12 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
 
 
 async def recognize_replacements_from_images(images: list[bytes], group_name: str = "ПІ-231", conn=None, *, allow_empty: bool = False) -> dict:
-    """Recognize one table split across one or two photos in one API request."""
+    """Recognize one table split across one or two photos and verify suspicious dates."""
     if (not isinstance(images, (list, tuple)) or not 1 <= len(images) <= 2
             or any(not isinstance(part, bytes) or not part for part in images)):
         raise BotError('Надішліть одне або два непорожні фото таблиці замін.')
     if config.RECOGNITION_PROVIDER == "disabled":
-        raise BotError("⚠️ Автоматичне розпізнавання фото вимкнено (RECOGNITION_PROVIDER=disabled).")
+        raise BotError("⚠️ Автоматичне розпізнавання фото вимкнено.")
 
     try:
         from queue_bot.services.working_days import get_next_working_day_key
@@ -428,27 +532,23 @@ async def recognize_replacements_from_images(images: list[bytes], group_name: st
         now_dt = datetime.now(ZoneInfo(config.TIMEZONE)).date()
         next_work_date = (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    if config.RECOGNITION_PROVIDER == "ocr":
-        from queue_bot.services import table_ocr
-        result = await asyncio.to_thread(table_ocr.recognize, list(images), group_name)
-    else:
-        result = await _ask_ai(images, group_name, next_work_date, allow_empty)
+    schedule_data = schedule.read_schedule(conn)
+    result = await _ask_ai(images, group_name, next_work_date, allow_empty)
 
-    # The provider answered: whatever is wrong now is about the photo itself, and asking again will not fix it.
+    # Treat errors in completed recognition results as unreadable table content.
     try:
-        return _parse_result(result, group_name, next_work_date, allow_empty)
+        return _parse_result(result, group_name, next_work_date, allow_empty, schedule_data)
     except UnreadableTable:
         raise
     except BotError as error:
         raise UnreadableTable(str(error)) from error
 
 
-def _parse_result(result, group_name: str, next_work_date: str, allow_empty: bool) -> dict:
+def _parse_result(result, group_name: str, next_work_date: str, allow_empty: bool, schedule_data=None) -> dict:
     if not isinstance(result, dict):
         raise BotError('ШІ повернув некоректний формат таблиці. Повторіть розпізнавання.')
     date_str = result.get("date")
     if allow_empty:
-        from datetime import date
         try:
             date.fromisoformat(str(date_str))
         except ValueError:
@@ -492,7 +592,7 @@ def _parse_result(result, group_name: str, next_work_date: str, allow_empty: boo
                     "room": str(r.get("room")) if r.get("room") is not None else None,
                 })
 
-    filtered = resolve_header_notes(result, date_str, group_name, filtered)
+    filtered = resolve_header_notes(result, date_str, group_name, filtered, schedule_data)
     absent = result.get("noReplacements") is True
     if not filtered and not (allow_empty and result.get("tableReadable") is True and absent and confidence >= 0.8 and not raw_replacements):
         raise BotError(f"Для групи {group_name} замін на фото не знайдено.")

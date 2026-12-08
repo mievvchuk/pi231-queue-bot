@@ -1,14 +1,17 @@
 """Explicit role views; permissions remain enforced by admin services."""
 from aiogram import F, Router
-from aiogram.filters import StateFilter
+from aiogram.filters import Command, StateFilter
 from aiogram.fsm.state import State, StatesGroup
 
-from queue_bot.handlers.common import get_reply_menu, get_student_queues_menu, get_student_more_menu
+from queue_bot.handlers import journal as journal_handlers
+from queue_bot.handlers import schedule as schedule_handlers
+from queue_bot.handlers.common import ADMIN_PANEL_TEXT, JOURNAL_TEXT, get_reply_menu, get_student_more_menu
 from queue_bot.services import admins, queues, users
 from queue_bot.services.errors import BotError
 
 router = Router()
 router.message.filter(F.chat.type == 'private')
+router.message(schedule_handlers.is_text_replacement)(schedule_handlers.handle_text_replacement)
 
 
 class AdminNavigation(StatesGroup):
@@ -17,6 +20,7 @@ class AdminNavigation(StatesGroup):
 
 class StudentNavigation(StatesGroup):
     queue = State()
+    more = State()
 
 
 async def student_home(message, state, conn, note=''):
@@ -29,13 +33,11 @@ async def student_home(message, state, conn, note=''):
 
 
 @router.message(F.text == 'Черги', StateFilter('*'))
-async def student_queues_section(message, state, conn):
+async def student_queues_section(message, state, conn, subjects):
     if not users.get_user(conn, message.from_user.id):
         raise BotError('Спочатку зареєструйтесь: /start')
-    await state.clear()
-    await state.update_data(ui_mode='student')
-    await message.answer('Черги\n«Мої черги» — ваші записи. «Усі черги» — перегляд і запис у чергу.',
-                         reply_markup=get_student_queues_menu())
+    from queue_bot.handlers.student import view_all_queues
+    await view_all_queues(message, state, conn, subjects)
 
 
 @router.message(F.text == 'Ще', StateFilter('*'))
@@ -44,15 +46,13 @@ async def student_more_section(message, state, conn):
         raise BotError('Спочатку зареєструйтесь: /start')
     await state.clear()
     await state.update_data(ui_mode='student')
-    await message.answer('Ще\nОсновні дії перенесено на головний екран.',
-                         reply_markup=get_student_more_menu(conn, message.from_user.id))
+    await state.set_state(StudentNavigation.more)
+    await message.answer('Ще', reply_markup=get_student_more_menu())
 
 
 async def admin_home(message, state, conn):
-    admins.require_admin(conn, message.from_user.id)
     from queue_bot.handlers.admin import admin_panel_open
     await admin_panel_open(message, state, conn)
-    await state.update_data(ui_mode='admin')
 
 
 async def switch_student(message, state, conn, subjects):
@@ -97,26 +97,21 @@ async def admin_mode(message, state, conn, subjects):
         await admin_home(message, state, conn)
 
 
-@router.message(F.text.in_({'⚡ Адмін-панель', '🔙 В адмін-панель'}), StateFilter('*'))
+@router.message(F.text.in_({ADMIN_PANEL_TEXT, '🔙 В адмін-панель', 'Ще для адміна'}), StateFilter('*'))
 async def admin_panel(message, state, conn):
     await admin_home(message, state, conn)
 
 
 @router.message(F.text.in_({'🏠 Головне меню', 'Головне меню', '🏠 Головне меню (Як студент)'}), StateFilter('*'))
 async def home(message, state, conn):
-    current = await state.get_state() or ''
-    mode = (await state.get_data()).get('ui_mode')
-    if message.text != '🏠 Головне меню (Як студент)' and (current.startswith('Admin') or mode == 'admin'):
-        await admin_home(message, state, conn)
-    else:
-        await student_home(message, state, conn)
+    await student_home(message, state, conn)
 
 
 @router.message(AdminNavigation.queue, F.text.in_({'🔙 Назад', '🔙 До черг', '🔙 До списку черг'}))
-async def back_from_admin_queue(message, state, conn):
+async def back_from_admin_queue(message, state, conn, subjects):
     from queue_bot.handlers.admin import admin_category_queues
     admins.require_admin(conn, message.from_user.id)
-    await admin_category_queues(message, state)
+    await admin_category_queues(message, state, conn, subjects)
     await state.update_data(ui_mode='admin')
 
 
@@ -164,14 +159,9 @@ async def open_mini_app(message, conn):
     await message.answer('Мініапка відкривається кнопкою біля поля введення повідомлення.')
 
 
-@router.message(F.text == 'Електронний журнал', StateFilter('*'))
-async def open_journal(message, conn):
-    from queue_bot.handlers.common import JOURNAL_TEXT, journal_web_app
-    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-    if not users.get_user(conn, message.from_user.id):
-        raise BotError('Спочатку зареєструйтесь у боті: /start')
-    target = journal_web_app()
-    if not target:
-        raise BotError('Електронний журнал ще не підключений. Власнику потрібно налаштувати адресу Mini App.')
-    await message.answer('Ваш електронний журнал', reply_markup=InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text=JOURNAL_TEXT, web_app=target)]]))
+router.message(F.text == JOURNAL_TEXT, StateFilter('*'))(journal_handlers.open_journal)
+router.message(Command('journal'), StateFilter('*'))(journal_handlers.open_journal)
+router.message(journal_handlers.grade_series_input)(journal_handlers.journal_grade_series)
+router.message(journal_handlers.JournalFlow.grade, F.text.regexp(r'^\s*[+-]?\d[\d.,]*\s*$'))(journal_handlers.journal_grade)
+router.message(journal_handlers.JournalFlow.due_date, F.text.regexp(r'^\s*(?:-|[\d.]+)\s*$'))(journal_handlers.journal_due_date)
+router.callback_query(F.message.chat.type == 'private', F.data.startswith('jr:'))(journal_handlers.journal_action)

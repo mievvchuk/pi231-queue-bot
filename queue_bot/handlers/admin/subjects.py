@@ -1,4 +1,6 @@
 """Admin subjects handlers."""
+from datetime import date
+
 from .common import (
     AdminSubjectsState,
     BotError,
@@ -14,6 +16,20 @@ from .common import (
     subjects_module,
 )
 
+from queue_bot.services import schedule
+from queue_bot.services.lesson_scheduler import subject_name
+
+
+def _pair_plan_status(plan):
+    last = plan["finish_date"]
+    if last:
+        detail = f"остання пара {date.fromisoformat(last):%d.%m.%Y}"
+    elif plan["remaining"]:
+        detail = "дати останньої пари ще немає в розкладі"
+    else:
+        detail = "предмет завершено"
+    return f"   📅 Залишилось пар: <b>{plan['remaining']}</b> · {detail}"
+
 
 async def admin_view_subjects_menu(message: Message, state: FSMContext, conn, subjects):
     await state.clear()
@@ -21,9 +37,18 @@ async def admin_view_subjects_menu(message: Message, state: FSMContext, conn, su
     is_owner = admins.is_owner(conn, message.from_user.id)
 
     lines = ["📚 <b>Список дисциплін та закріплених викладачів:</b>\n"]
+    remaining = schedule.get_remaining_pairs(conn)
     for idx, s in enumerate(subjects, 1):
         teachers_str = ", ".join(t["name"] for t in s.get("teachers", [])) or "— немає викладачів —"
         lines.append(f"{idx}. <b>{html.escape(s['name'])}</b>\n   👨‍🏫 {html.escape(teachers_str)}")
+
+        plan = remaining.pop(subject_name(s["name"]), None)
+        if plan:
+            lines.append(_pair_plan_status(plan))
+
+    for plan in remaining.values():
+        lines.append(f"<b>{html.escape(plan['subject_name'])}</b>")
+        lines.append(_pair_plan_status(plan))
 
     lines.append("")
     if is_owner:
@@ -33,6 +58,54 @@ async def admin_view_subjects_menu(message: Message, state: FSMContext, conn, su
 
     await message.answer("\n".join(lines), reply_markup=get_admin_subjects_menu(is_owner=is_owner))
 
+
+
+async def admin_pick_pair_plan(message: Message, state: FSMContext, conn, subjects):
+    names = {key: plan["subject_name"] for key, plan in schedule.get_subject_pair_plans(conn).items()}
+    data = schedule.read_schedule(conn)
+    for day in schedule.DAY_KEYS:
+        for week in schedule.WEEK_NAMES_UK:
+            for lesson in schedule.get_base_schedule_for_day(data, day, week):
+                name = lesson["subject"]
+                if schedule.is_scheduled_subject(name):
+                    names.setdefault(subject_name(name), name)
+    names.update({subject_name(subject["name"]): subject["name"] for subject in subjects})
+    await state.set_data({"pair_plan_subjects": list(names.values())})
+    await state.set_state(AdminSubjectsState.picking_pair_plan)
+    rows = [[f"📘 {name}"] for name in sorted(names.values(), key=str.casefold)]
+    rows.append(["🔙 До предметів"])
+    await message.answer("Оберіть предмет, для якого потрібно внести залишок пар.", reply_markup=make_reply_keyboard(rows))
+
+
+async def admin_pair_plan_subject_selected(message: Message, state: FSMContext, conn):
+    name = message.text.removeprefix("📘 ")
+    selection = await state.get_data()
+    if name not in selection.get("pair_plan_subjects", []):
+        raise BotError("Оберіть предмет кнопкою зі списку.")
+    await state.set_data({"pair_plan_subject": name})
+    await state.set_state(AdminSubjectsState.entering_pair_plan)
+    plan = schedule.get_remaining_pairs(conn).get(subject_name(name))
+    text = f"<b>{html.escape(name)}</b>\n"
+    if plan:
+        text += _pair_plan_status(plan) + "\n"
+    text += (
+        "\nНадішліть лише кількість пар, що залишилися, наприклад <code>3</code>. "
+        "Якщо предмет завершено, введіть <code>0</code>. Дату останньої пари бот визначить за розкладом."
+    )
+    await message.answer(text, reply_markup=make_reply_keyboard([["🔙 До предметів"]]))
+
+
+async def admin_save_pair_plan(message: Message, state: FSMContext, conn, subjects):
+    value = message.text.strip()
+    if not value.isascii() or not value.isdecimal() or len(value) > 4:
+        raise BotError("Вкажіть лише кількість пар. Наприклад: 3.")
+    count = int(value)
+    selection = await state.get_data()
+    name = selection["pair_plan_subject"]
+    schedule.save_subject_pair_plan(conn, name, count)
+    admins.log_action(conn, message.from_user.id, "edit_subject_pair_plan", f"{name}: {count}")
+    await message.answer(f"✅ {html.escape(name)} · внесено пар: {count}")
+    await admin_view_subjects_menu(message, state, conn, subjects)
 
 
 async def admin_add_teacher_start(message: Message, state: FSMContext, subjects):

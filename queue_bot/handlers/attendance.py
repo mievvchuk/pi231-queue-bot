@@ -9,6 +9,8 @@ from queue_bot.services.errors import BotError
 from queue_bot.services.lesson_notifier import keyboard, deliver
 
 router = Router(name='attendance')
+from queue_bot.handlers.consultations import router as consultation_router
+router.include_router(consultation_router)
 
 
 class LateTime(StatesGroup):
@@ -22,8 +24,17 @@ class TurnTime(StatesGroup):
 def lesson_summary(conn, sid, uid):
     data = attendance.view(conn, sid, uid)
     if not data:
+        from queue_bot.services.consultations import get_plan
+        from queue_bot.services.schedule import UK_TZ
+        from datetime import datetime
+        plan = get_plan(conn, sid)
+        if plan and plan['status'] == 'pending':
+            when = datetime.fromtimestamp(plan['starts_at'], UK_TZ).strftime('%d.%m.%Y о %H:%M')
+            return f'\n\n🕒 Консультація почнеться <b>{when}</b> (Київ). Тривалість: {plan["minutes"]} хв.'
         return ''
-    lines = ['\n\nЗдача на парі активна. На відповіді — 10 хвилин.']
+    session = queues.get_session(conn, sid)
+    label = 'Консультація активна' if session['queue_type'] == 'consultation' else 'Здача на парі активна'
+    lines = [f'\n\n{label}. На відповіді — 10 хвилин.']
     if data['collecting']:
         from datetime import datetime
         from queue_bot.services.schedule import UK_TZ
@@ -68,7 +79,9 @@ def screen_keyboard(conn, sid, uid):
         if data and data['own']:
             rows.extend(keyboard(data['own'], session_id=sid).inline_keyboard)
         elif entry:
-            rows.append([InlineKeyboardButton(text='Позначити здані роботи', callback_data=f'queue:{sid}:complete')])
+            label = ('Завершити консультацію' if session['queue_type'] == 'consultation' and not entry['selected_labs']
+                     else 'Позначити здані роботи')
+            rows.append([InlineKeyboardButton(text=label, callback_data=f'queue:{sid}:complete')])
         elif session['status'] != 'archived':
             rows.append([InlineKeyboardButton(text='Стати в чергу', callback_data=f'queue:{sid}:join')])
     rows.append([InlineKeyboardButton(text='Інші дії', callback_data=f'queue:{sid}:more'),
@@ -127,7 +140,7 @@ async def queue_action(callback, state, conn, subjects):
                 bool(entry), is_open=session['status'] != 'archived',
                 can_pick_number=True,
                 swap_wish=entry['swap_wish'] if entry else None,
-                labs_available=bool(lab_catalog.labs_for_session(session)),
+                labs_available=bool(lab_catalog.labs_for_session(session, conn=conn)),
                 consultation=session['queue_type'] == 'consultation' or session['subject_id'] == 7))
         elif action == 'refresh':
             await open_queue_screen(callback.message, conn, subjects, sid, telegram_id=uid,
@@ -201,7 +214,7 @@ async def attendance_answer(callback, state, conn, subjects):
         if action == 'finish':
             from queue_bot.services import lab_catalog
             session = queues.get_session(conn, sid)
-            queues.finish_own_entry(conn, callback.from_user.id, sid, passed=not bool(lab_catalog.labs_for_session(session)))
+            queues.finish_own_entry(conn, callback.from_user.id, sid, passed=not bool(lab_catalog.labs_for_session(session, conn=conn)))
             attendance.tick(conn)
         else:
             minutes = int(action[4:]) if action.startswith('late') else None

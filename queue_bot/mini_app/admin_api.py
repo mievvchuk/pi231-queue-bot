@@ -3,9 +3,7 @@ import base64
 import binascii
 import html
 import json
-import os
 import re
-import tempfile
 from datetime import date, datetime
 
 from aiohttp import web
@@ -127,10 +125,12 @@ async def manage(request):
         if section == 'history':
             sessions = []
             from .payloads import names
+            pair_plans = schedule.read_queue_pair_plans(conn)
             for row in queues.list_sessions(conn, ('open',)):
                 subject, teacher = names(catalog, row)
                 sessions.append({'id': row['id'], 'subject_id': row['subject_id'], 'teacher_id': row['teacher_id'], 'subject': subject, 'teacher': teacher, 'status': row['status'],
-                                 'date': str(row['created_at']), 'type': row['queue_type']})
+                                 'date': str(row['created_at']), 'type': row['queue_type'],
+                                 'pair_plan': schedule.queue_pair_plan(row, subject, pair_plans)})
             entries = []
             sid = None
             if 'sid' in request.query:
@@ -150,7 +150,7 @@ async def manage(request):
             return await api.admin_users(request)
         if section == 'replacements':
             if request.query.get('format') == 'schedule':
-                return web.json_response(schedule.load_schedule_data(), headers={'Content-Disposition': 'attachment; filename="schedule.json"'})
+                return web.json_response(schedule.read_schedule(conn), headers={'Content-Disposition': 'attachment; filename="schedule.json"'})
             keys = ('date', 'lesson_number', 'old_subject', 'new_subject', 'teacher', 'room')
             project = lambda rows: [{k: row.get(k) for k in keys} for row in rows]
             from queue_bot.services.channel_import import confirmed_results, format_no_replacements
@@ -182,8 +182,11 @@ async def manage(request):
     # direct invocation and future body readers that may yield.
     ctx, conn, uid = checked(request, owner)
     action = data.get('action')
+    if section == 'history' and action == 'delete':
+        queues.delete_session(conn, uid, api.integer(data.get('session_id')))
+        return response({'message': 'Чергу та всі її записи видалено назавжди.'})
     if section == 'history' and action == 'finish':
-        raise BotError('Черги постійні. Завершення та повторне створення черги прибрано.')
+        raise BotError('Щоб прибрати чергу з активного списку, відкрийте її картку й натисніть «Видалити чергу».')
     if section == 'group':
         if action == 'add':
             users.admin_create_placeholder(conn, uid, text(data.get('full_name'), 61))
@@ -208,17 +211,7 @@ async def manage(request):
     elif section == 'replacements':
         if action == 'import_schedule':
             parsed = validate_schedule(data.get('schedule'))
-            # Only the configured schedule file can be written. Replace it
-            # atomically after validation; upload filenames are never paths.
-            target = os.path.abspath(config.SCHEDULE_PATH)
-            temp_name = None
-            try:
-                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.path.dirname(target), prefix='.schedule-', suffix='.json', delete=False) as stream:
-                    temp_name = stream.name
-                    json.dump(parsed, stream, ensure_ascii=False, indent=2)
-                os.replace(temp_name, target)
-            finally:
-                if temp_name and os.path.exists(temp_name): os.unlink(temp_name)
+            schedule.replace_schedule_from_backup(conn, parsed)
             admins.log_action(conn, uid, 'upload_schedule', 'miniapp')
             return response({'message': 'Розклад оновлено.'})
         if action == 'recognize':
@@ -250,6 +243,7 @@ async def manage(request):
             items = [replacement_item(item) for item in items]
             if len({item['date'] for item in items}) != 1:
                 raise BotError('Зберігайте заміни однієї дати разом.')
+            replacements.validate_publication_date(items[0]['date'])
             with transaction(conn):
                 replacements.archive_previous_replacements(conn, items[0]['date'], config.STUDENT_GROUP)
                 for item in items: replacements.save_replacement(conn, item, auto_archive_previous=False)

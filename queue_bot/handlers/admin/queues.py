@@ -1,4 +1,6 @@
 """Admin queues handlers."""
+from queue_bot.handlers.common import format_queue_list_pair_plans
+
 from .common import (
     AdminManageState,
     AdminOrderState,
@@ -12,7 +14,6 @@ from .common import (
     format_queue,
     get_admin_queues_menu,
     get_admin_reply_menu,
-    get_admin_students_menu,
     get_paginated_reply_keyboard,
     html,
     make_reply_keyboard,
@@ -25,94 +26,33 @@ from .common import (
 )
 
 
-async def admin_pick_active_queues(message: Message, state: FSMContext, conn, subjects):
-    await state.clear()
+async def _show_active_queues(message, state, conn, subjects, page):
     sessions = queues.list_sessions(conn, ("open", "closed"))
+    await state.set_state(AdminPanelState.select_queue_for_view)
     if not sessions:
+        await state.update_data(page=1, ui_mode='admin')
         await message.answer("Активних черг немає.", reply_markup=get_admin_queues_menu())
         return
-    await state.set_state(AdminPanelState.select_queue_for_view)
-    await state.update_data(page=1)
-    page_sessions, cur_page, total_pages = paginate(sessions, 1, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("👀 Оберіть чергу для перегляду та керування 👇", reply_markup=markup)
+    page = max(1, min(page, (len(sessions) + 7) // 8))
+    await state.update_data(page=page, ui_mode='admin')
+    page_sessions, cur_page, total_pages = paginate(sessions, page, per_page=8)
+    rows = [[f"📋 {queue_label(subjects, session)}"] for session in page_sessions]
+    rows.append(["➕ Створити чергу", "📚 Предмети та викладачі"])
+    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 В адмін-панель")
+    text = "📋 <b>Активні черги</b>\nОберіть чергу для керування."
+    if summaries := format_queue_list_pair_plans(conn, page_sessions, subjects):
+        text += "\n" + summaries
+    await message.answer(text, reply_markup=markup)
 
+
+async def admin_pick_active_queues(message: Message, state: FSMContext, conn, subjects):
+    await state.clear()
+    await _show_active_queues(message, state, conn, subjects, 1)
 
 
 async def admin_paginate_active_queues(message: Message, state: FSMContext, conn, subjects):
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    data = await state.get_data()
-    page = data.get("page", 1)
-    page = (page - 1) if message.text == "⬅️" else (page + 1)
-    await state.update_data(page=page)
-    page_sessions, cur_page, total_pages = paginate(sessions, page, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("Оберіть чергу на кнопках внизу 👇", reply_markup=markup)
-
-
-
-async def admin_pick_add_student(message: Message, state: FSMContext, conn, subjects):
-    await state.clear()
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    if not sessions:
-        await message.answer("Активних черг немає.", reply_markup=get_admin_students_menu())
-        return
-    await state.set_state(AdminPanelState.select_queue_for_add_student)
-    await state.update_data(page=1)
-    page_sessions, cur_page, total_pages = paginate(sessions, 1, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("📝 Оберіть чергу, в яку додати студентів 👇", reply_markup=markup)
-
-
-
-async def admin_paginate_add_student_queues(message: Message, state: FSMContext, conn, subjects):
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    data = await state.get_data()
-    page = data.get("page", 1)
-    page = (page - 1) if message.text == "⬅️" else (page + 1)
-    await state.update_data(page=page)
-    page_sessions, cur_page, total_pages = paginate(sessions, page, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("Оберіть чергу на кнопках внизу 👇", reply_markup=markup)
-
-
-
-async def admin_pick_order_queue(message: Message, state: FSMContext, conn, subjects):
-    await state.clear()
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    if not sessions:
-        await message.answer("Активних черг немає.", reply_markup=get_admin_students_menu())
-        return
-    await state.set_state(AdminPanelState.select_queue_for_order)
-    await state.update_data(page=1)
-    page_sessions, cur_page, total_pages = paginate(sessions, 1, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("🔢 Оберіть чергу для керування студентами 👇", reply_markup=markup)
-
-
-
-async def admin_paginate_order_queues(message: Message, state: FSMContext, conn, subjects):
-    sessions = queues.list_sessions(conn, ("open", "closed"))
-    data = await state.get_data()
-    page = data.get("page", 1)
-    page = (page - 1) if message.text == "⬅️" else (page + 1)
-    await state.update_data(page=page)
-    page_sessions, cur_page, total_pages = paginate(sessions, page, per_page=8)
-    rows = [[f"📋 {queue_label(subjects, s)}"] for s in page_sessions]
-    markup = get_paginated_reply_keyboard(rows, cur_page, total_pages, back_text="🔙 Назад")
-    await message.answer("Оберіть чергу на кнопках внизу 👇", reply_markup=markup)
-
-
-
-
-
-
-
+    page = (await state.get_data()).get("page", 1)
+    await _show_active_queues(message, state, conn, subjects, page + (-1 if message.text == "⬅️" else 1))
 
 
 async def admin_selected_queue_view(message: Message, state: FSMContext, conn, subjects):
@@ -125,36 +65,25 @@ async def admin_selected_queue_view(message: Message, state: FSMContext, conn, s
     await switch_admin(message, state, conn, subjects)
 
 
+async def admin_ask_queue_deletion(message: Message, state: FSMContext, conn, subjects):
+    from .presentation import get_open_session
 
-async def admin_selected_queue_add_student(message: Message, state: FSMContext, conn, subjects):
-    session = find_session_by_label(conn, subjects, message.text)
-    if not session:
-        await message.answer("⚠️ Чергу не знайдено. Оберіть зі списку на кнопках внизу 👇")
-        return
-    await state.set_state(AdminPanelState.add_student_names)
-    await state.update_data(session_id=session["id"])
+    session = get_open_session(conn, (await state.get_data()).get("session_id"))
+    await state.set_state(AdminPanelState.confirm_queue_deletion)
+    label = html.escape(queue_label(subjects, session))
     await message.answer(
-        f"📝 <b>Додавання студентів:</b>\n"
-        f"{html.escape(queue_label(subjects, session))}\n\n"
-        "Надішліть ПІБ студента або список (кожне з нового рядка).\n"
-        "Можна вказувати номер (наприклад: <code>3. Петренко Іван</code>).",
-        reply_markup=make_reply_keyboard([["🔙 Назад до черги"], ["🔙 Назад"]]),
+        f"Видалити чергу <b>{label}</b>?\n\n"
+        "Чергу, усі її записи та історію буде видалено безповоротно.",
+        reply_markup=make_reply_keyboard([["Підтвердити видалення черги"], ["🔙 Назад до черги"]]),
     )
 
 
-
-async def admin_selected_queue_order(message: Message, state: FSMContext, conn, subjects):
-    from .presentation import open_admin_student_list
-    session = find_session_by_label(conn, subjects, message.text)
-    if not session:
-        await message.answer("⚠️ Чергу не знайдено. Оберіть зі списку на кнопках внизу 👇")
-        return
-    await state.set_state(AdminOrderState.picking_student)
-    await state.update_data(session_id=session["id"], students_page=1)
-    await open_admin_student_list(message, conn, subjects, session["id"], page=1)
-
-
-
+async def admin_confirm_queue_deletion(message: Message, state: FSMContext, conn, subjects):
+    sid = (await state.get_data()).get("session_id")
+    queues.delete_session(conn, message.from_user.id, sid)
+    await state.clear()
+    await message.answer("Чергу та всі її записи видалено назавжди.")
+    await _show_active_queues(message, state, conn, subjects, 1)
 
 
 
@@ -188,7 +117,7 @@ async def receive_student_names(message: Message, state: FSMContext, conn, subje
             await state.update_data(session_id=session_id)
             await open_admin_queue_manager(message, conn, subjects, session_id, state=state)
         else:
-            await admin_panel_open(message, state)
+            await admin_panel_open(message, state, conn)
         return
 
     lines = [line.strip() for line in message.text.split("\n") if line.strip()]
@@ -291,7 +220,7 @@ async def back_to_students_list(message: Message, state: FSMContext, conn, subje
     data = await state.get_data()
     session_id = data.get("session_id")
     if not session_id:
-        await admin_panel_open(message, state)
+        await admin_panel_open(message, state, conn)
         return
     page = data.get("students_page", 1)
     await state.set_state(AdminOrderState.picking_student)
@@ -307,7 +236,7 @@ async def back_to_queue_manager_from_any(message: Message, state: FSMContext, co
     data = await state.get_data()
     session_id = data.get("session_id")
     if not session_id:
-        await admin_panel_open(message, state)
+        await admin_panel_open(message, state, conn)
         return
     await state.clear()
     await state.update_data(session_id=session_id)

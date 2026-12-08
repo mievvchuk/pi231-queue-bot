@@ -17,6 +17,7 @@
   },
   {
     "message": [
+      "handle_text_replacement",
       "student_queues_section",
       "student_more_section",
       "student_mode",
@@ -28,7 +29,14 @@
       "refresh_admin_queue",
       "back_to_queue",
       "open_mini_app",
-      "open_journal"
+      "open_journal",
+      "open_journal",
+      "journal_grade_series",
+      "journal_grade",
+      "journal_due_date"
+    ],
+    "callback_query": [
+      "journal_action"
     ]
   },
   {
@@ -43,6 +51,8 @@
     "message": [
       "start",
       "register",
+      "choose_subgroup",
+      "choose_subgroup",
       "reply_main_menu",
       "reply_help",
       "reply_help_topic",
@@ -55,6 +65,7 @@
       "admin_send_bug_reply"
     ],
     "callback_query": [
+      "save_subgroup",
       "open_menu",
       "help_screen",
       "admin_resolve_bug_callback",
@@ -95,12 +106,13 @@
     "message": [
       "admin_quick_manage_from_student_view",
       "admin_switch_to_student_queue_view",
-      "admin_panel_open",
-      "admin_more_panel",
       "permanent_queue_notice",
       "permanent_queue_notice",
       "admin_category_queues",
       "admin_view_subjects_menu",
+      "admin_pick_pair_plan",
+      "admin_pair_plan_subject_selected",
+      "admin_save_pair_plan",
       "admin_add_teacher_start",
       "admin_add_teacher_subject_picked",
       "admin_add_teacher_name_received",
@@ -118,8 +130,6 @@
       "admin_delete_subject_confirmed",
       "admin_category_schedule",
       "admin_add_replacement_photo_hint",
-      "admin_export_schedule_action",
-      "admin_upload_schedule_action",
       "admin_working_saturday_btn",
       "admin_category_users",
       "admin_list_users_start",
@@ -140,14 +150,10 @@
       "admin_back_to_main_panel",
       "admin_pick_active_queues",
       "admin_paginate_active_queues",
-      "admin_pick_add_student",
-      "admin_paginate_add_student_queues",
-      "admin_pick_order_queue",
-      "admin_paginate_order_queues",
       "admin_reports_removed",
       "admin_selected_queue_view",
-      "admin_selected_queue_add_student",
-      "admin_selected_queue_order",
+      "admin_ask_queue_deletion",
+      "admin_confirm_queue_deletion",
       "admin_click_add_students",
       "receive_student_names",
       "start_managing_students",
@@ -209,31 +215,27 @@
       "show_tomorrow_schedule",
       "show_week_schedule",
       "show_week_schedule",
+      "show_remaining_pairs",
+      "show_remaining_pairs",
       "show_base_schedule",
       "show_replacements",
       "show_replacements",
       "handle_photo_replacement",
       "process_field_value_text",
-      "export_schedule_file",
-      "export_schedule_file",
-      "handle_document_upload"
+      "open_schedule_editor",
+      "open_schedule_editor",
+      "save_schedule_pair"
     ],
     "callback_query": [
+      "switch_schedule_view",
       "reject_recognition",
       "confirm_recognition",
-      "open_corrections_menu_handler",
-      "open_item_edit_handler",
-      "finish_corrections_handler",
-      "edit_field_prompt_handler",
-      "pick_field_value_handler",
-      "edit_custom_date_prompt",
-      "set_pair_number_handler",
-      "set_date_value_handler",
-      "delete_replacement_item_handler",
-      "add_replacement_item_handler",
+      "edit_replacement_draft",
+      "select_schedule_day",
+      "return_to_schedule_days",
+      "select_schedule_pair",
       "confirm_channel_import",
-      "edit_channel_result",
-      "save_channel_edit"
+      "edit_channel_result"
     ]
   },
   {
@@ -295,6 +297,7 @@
       "receive_passed_labs"
     ],
     "callback_query": [
+      "queue_search_page",
       "queue_search_page",
       "queue_search_select",
       "swap_accept",

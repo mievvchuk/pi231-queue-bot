@@ -28,6 +28,12 @@ def get_entry(conn: sqlite3.Connection, entry_id: int):
     return conn.execute("SELECT * FROM queue_entries WHERE id = ?", (entry_id,)).fetchone()
 
 
+def list_student_sessions(conn, telegram_id, *, mine=False):
+    from queue_bot.services.subgroups import filter_sessions
+    sessions = list_user_sessions(conn, telegram_id) if mine else list_sessions(conn, UNFINISHED)
+    return filter_sessions(conn, telegram_id, sessions)
+
+
 def get_entries(conn: sqlite3.Connection, session_id: int) -> list[sqlite3.Row]:
     """Активні записи по порядку. full_name = NULL означає вільне місце."""
     return conn.execute(
@@ -140,9 +146,11 @@ def join_queue(conn: sqlite3.Connection, telegram_id: int, session_id: int,
             raise BotError(f"🛠 Зараз тривають технічні роботи (орієнтовно до {end_t}). Запис до черги закрито.")
 
         session = _require_session(conn, session_id, statuses=("open", "closed"))
+        from queue_bot.services.subgroups import require_queue_access
+        require_queue_access(conn, telegram_id, session)
         if lab_numbers is not None:
-            lab_numbers = lab_catalog.validate_numbers(session, lab_numbers)
-            lab_catalog.validate_selection_time(session, lab_numbers, planned_minutes)
+            lab_numbers = lab_catalog.validate_numbers(session, lab_numbers, conn=conn)
+            lab_catalog.validate_selection_time(session, lab_numbers, planned_minutes, conn=conn)
             lab_count = len(lab_numbers)
         user = conn.execute("SELECT id, is_blocked FROM users WHERE telegram_id = ?", (telegram_id,)).fetchone()
         if user is None:
@@ -350,7 +358,7 @@ def set_own_planned_minutes(conn, telegram_id: int, session_id: int, minutes: in
         _check_revision(entry, expected_entry_id, expected_revision)
         numbers = lab_catalog.read_numbers(entry['selected_labs'])
         if numbers:
-            lab_catalog.validate_selection_time(session, numbers, minutes)
+            lab_catalog.validate_selection_time(session, numbers, minutes, conn=conn)
         conn.execute('UPDATE queue_entries SET planned_minutes = ?, entry_revision = entry_revision + 1 WHERE id = ?', (minutes, entry['id']))
 
 
@@ -366,11 +374,11 @@ def set_own_lab_selection(conn, telegram_id, session_id, numbers, *, planned_min
         session = _require_session(conn, session_id)
         entry = _own_active_entry(conn, telegram_id, session_id)
         _check_revision(entry, expected_entry_id, expected_revision)
-        numbers = lab_catalog.validate_numbers(session, numbers)
+        numbers = lab_catalog.validate_numbers(session, numbers, conn=conn)
         if set(numbers) & set(lab_catalog.read_numbers(entry['passed_labs']) or []):
             raise BotError('Ці лабораторні вже здані в цьому записі.')
         minutes = planned_minutes if planned_minutes is not None else entry['planned_minutes']
-        lab_catalog.validate_selection_time(session, numbers, minutes)
+        lab_catalog.validate_selection_time(session, numbers, minutes, conn=conn)
         conn.execute('UPDATE queue_entries SET selected_labs = ?, lab_count = ?, planned_minutes = ?, '
                      'entry_revision = entry_revision + 1 WHERE id = ?',
                      (json.dumps(numbers), len(numbers), minutes, entry['id']))
@@ -384,14 +392,14 @@ def record_own_passed_lab_numbers(conn, telegram_id, session_id, numbers, *, ent
         from queue_bot.services.attendance import require_completion
         require_completion(conn, entry)
         pending = lab_catalog.read_numbers(entry['selected_labs'])
-        numbers = lab_catalog.validate_numbers(session, numbers)
+        numbers = lab_catalog.validate_numbers(session, numbers, conn=conn)
         if not pending or not set(numbers).issubset(pending):
             raise BotError('Оберіть лише лабораторні з вашого поточного запису.')
         remaining = sorted(set(pending) - set(numbers))
         passed = sorted(set(lab_catalog.read_numbers(entry['passed_labs']) or []) | set(numbers))
         minutes = entry['planned_minutes']
         if remaining and minutes is not None:
-            minutes = min(minutes, lab_catalog.selection_limit(session, remaining))
+            minutes = min(minutes, lab_catalog.selection_limit(session, remaining, conn=conn))
         conn.execute('UPDATE queue_entries SET selected_labs = ?, passed_labs = ?, lab_count = ?, '
                      'labs_passed = labs_passed + ?, planned_minutes = ?, entry_revision = entry_revision + 1 WHERE id = ?',
                      (json.dumps(remaining), json.dumps(passed), len(remaining) or None, len(numbers), minutes, entry['id']))
@@ -464,6 +472,10 @@ def create_queue(conn: sqlite3.Connection, telegram_id: int, subject_id: int,
 
         if conn.execute("SELECT 1 FROM users WHERE telegram_id = ? AND deleted_at IS NULL", (telegram_id,)).fetchone() is None:
             raise BotError("Спочатку зареєструйтесь: /start")
+        from queue_bot.services.subgroups import require_queue_access
+        from queue_bot.services.admins import is_admin
+        if not is_admin(conn, telegram_id):
+            require_queue_access(conn, telegram_id, {'subject_id': subject_id, 'teacher_id': teacher_id})
         return _insert_session(conn, subject_id, teacher_id, lesson_title.strip(), queue_type=queue_type)
 
 
@@ -675,7 +687,7 @@ def _insert_session(conn, subject_id: int, teacher_id: int, lesson_title: str, q
 
 
 # Legacy storage compatibility for archived-data imports and historical fixtures.
-# Live Telegram/HTTP routes never expose signup toggles or session finalization.
+# Live Telegram/HTTP routes leave signup open until an administrator removes the queue.
 def set_signup_open(conn, actor_id: int, session_id: int, is_open: bool) -> None:
     with transaction(conn):
         require_admin(conn, actor_id)
@@ -772,6 +784,32 @@ def remove_user_from_all_queues(conn, actor_id: int, user_id: int) -> None:
 
 # ---------- Адмін: завершення заняття ----------
 
+def delete_session(conn, actor_id: int, session_id: int) -> None:
+    """Permanently remove one queue and its dependent attendance and swaps."""
+    from queue_bot.services.attendance import _lock
+    with transaction(conn):
+        require_admin(conn, actor_id)
+        _lock(conn, session_id)
+        session = _require_session(conn, session_id, ("open", "closed", "archived"))
+        conn.execute("DELETE FROM swap_requests WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM lesson_attendance WHERE run_id IN "
+                     "(SELECT id FROM lesson_runs WHERE session_id = ?)", (session_id,))
+        conn.execute("DELETE FROM lesson_runs WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM queue_entries WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM queue_sessions WHERE id = ?", (session_id,))
+        conn.execute("DELETE FROM bot_state WHERE key = ?", (f'consultation_start:{session_id}',))
+        conn.execute("DELETE FROM bot_state WHERE key LIKE ? OR key LIKE ?",
+                     (f"lesson_schedule:{session_id}:%", f"queue_navigation:%:{session_id}"))
+        # The session is the penultimate segment; other IDs may equal it too.
+        message_keys = conn.execute("SELECT key FROM bot_state WHERE key LIKE ?", ("queue_message:%",)).fetchall()
+        for row in message_keys:
+            parts = row['key'].split(':')
+            if len(parts) == 6 and parts[-2] == str(session_id):
+                conn.execute("DELETE FROM bot_state WHERE key = ?", (row['key'],))
+        log_action(conn, actor_id, "delete_session",
+                   f"{session_id}: subject={session['subject_id']}, teacher={session['teacher_id']}")
+
+
 def finish_session(conn, actor_id: int, session_id: int, create_new: bool = False,
                    carry: dict[int, int] | None = None) -> int | None:
     """Архівує чергу. Усе в одній транзакції: або все виконається, або нічого.
@@ -813,6 +851,9 @@ def _validate_carry(conn, session_id: int, carry: dict[int, int]) -> dict[int, s
 
 
 def _archive(conn, session_id: int) -> None:
+    conn.execute("UPDATE lesson_runs SET active = 0 WHERE session_id = ? AND active = 1", (session_id,))
+    conn.execute("UPDATE swap_requests SET status = 'cancelled' WHERE session_id = ? AND status = 'pending'",
+                 (session_id,))
     # Невиконані записи лишаються в історії зі статусом removed
     conn.execute(
         "UPDATE queue_entries SET status = 'removed', position = NULL, "
