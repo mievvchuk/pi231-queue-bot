@@ -125,11 +125,13 @@ test('launch links require registration and ignore arbitrary feature names and o
   app.S.fatal=null;
   context.location={search:'?page=owner'};
   await app.openInitialFeature();
-  assert.deepEqual(calls,['journal']);
-  calls.length=0;
+  assert.deepEqual(calls,[]);
   context.location={search:'?poll=12'};
   await app.openInitialFeature();
-  assert.deepEqual(calls,['journal']);
+  assert.deepEqual(calls,[]);
+  context.location={search:''};
+  await app.openInitialFeature();
+  assert.deepEqual(calls,[]);
 });
 const schedule = (date) => ({
   date,
@@ -578,7 +580,9 @@ for(const design of [false,true]) test('queue search combines type and personal 
   assert.equal(results().length,4);
   search('  кПз  ');
   assert.equal(results().length,2);
+  const fieldBeforeFilter=input();
   typeButton('Консультації').listeners.click();
+  if(design)assert.equal(input(),fieldBeforeFilter);
   assert.equal(input().value,'  кПз  ');
   assert.equal(typeButton('Консультації').attrs['aria-pressed'],'true');
   assert.equal(results().length,1);

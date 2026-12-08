@@ -459,7 +459,6 @@
   }
   function openFeature(key, force=false, query="") {
     if (S.busy || !features) return;
-    if (key === "help") S.tab = key;
     if(typeof history!=='undefined'&&typeof location!=='undefined'&&typeof URL!=='undefined'){
       const url=new URL(location.href);
       if(key==='journal'){
@@ -607,6 +606,14 @@
     window.scrollTo(0, 0);
     if (tab === "schedule") loadSchedule();
     else load();
+  }
+  function goBack() {
+    if (S.busy) return;
+    if (document.getElementById("sheet")) {
+      closeSheet();
+      return;
+    }
+    if (S.queue || S.feature) navigate(S.tab);
   }
   function topbar() {
     if(design) return design.topbar();
@@ -1189,8 +1196,10 @@
   }
   function closeSheet() {
     const panel=document.getElementById("sheet");
-    panel?.querySelectorAll?.('video')?.forEach(video=>video.pause());
-    panel?.remove();
+    if (!panel) return;
+    panel.querySelectorAll('video').forEach(video=>video.pause());
+    panel.remove();
+    if (!S.queue && !S.feature) tg?.BackButton?.hide();
   }
   function sheet(title, description) {
     closeSheet();
@@ -1222,6 +1231,7 @@
       if (event.target === overlay && !S.busy) closeSheet();
     });
     document.body.append(overlay);
+    tg?.BackButton?.show();
     requestAnimationFrame(() => panel.querySelector("input,button")?.focus());
     return panel;
   }
@@ -2163,7 +2173,9 @@
       );
     installPressOptics(root);
     if (tg?.BackButton) {
-      S.queue || S.feature ? tg.BackButton.show() : tg.BackButton.hide();
+      S.queue || S.feature || document.getElementById("sheet")
+        ? tg.BackButton.show()
+        : tg.BackButton.hide();
     }
   }
   features = window.createPI231Features?.({
@@ -2188,7 +2200,7 @@
     updateBusy,
     enrichStudents,
   });
-  design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue,
+  design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
     labForm, avatarFace, consultation, labText, isAdmin, render, toast, appearanceSettings, setAppearance,
     mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, installCard, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
@@ -2199,7 +2211,6 @@
       await openFeature('journal',false,'?'+new URLSearchParams([...params].filter(([key])=>['subject','period'].includes(key))).toString());
       return;
     }
-    if(!isAdmin())await openFeature('journal');
   }
   window.addEventListener?.('popstate',()=>{
     if(!S.data?.me.is_registered||S.busy)return;
@@ -2214,21 +2225,23 @@
   window.setInterval(() => {
     if(document.visibilityState === 'visible' && S.queue && !S.busy && !S.loading && !document.querySelector('.sheet')) void load();
   }, 15000);
-  window.setInterval(() => {
-    if (document.visibilityState === 'visible' && S.tab === 'schedule' && !S.busy && !S.loading && !document.querySelector('.sheet')) void refreshSchedule();
-  }, 60000);
+  function refreshVisibleSchedule() {
+    if (document.visibilityState === 'visible' && S.tab === 'schedule' &&
+        !S.feature && !S.queue && !S.busy && !S.loading && !document.getElementById('sheet')) {
+      void refreshSchedule();
+    }
+  }
+  window.setInterval(refreshVisibleSchedule, 60000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {if(S.tab === 'schedule' && !S.busy && !S.loading && !document.querySelector('.sheet')) void refreshSchedule(); features?.tick?.(); if(S.queue && !S.busy && !S.loading && !document.querySelector('.sheet')) void load();}
+    if (document.visibilityState === 'visible') {
+      refreshVisibleSchedule();
+      features?.tick?.();
+      if (S.queue && !S.busy && !S.loading && !document.getElementById('sheet')) void load();
+    }
   });
   theme();
   tg?.onEvent?.("themeChanged", theme);
-  tg?.BackButton?.onClick(() => {
-    if (!S.busy) {
-      S.queue = null;
-      S.feature = null;
-      navigate(isAdmin() ? "admin" : "home");
-    }
-  });
+  tg?.BackButton?.onClick(goBack);
   tg?.ready();
   tg?.expand();
   render();
