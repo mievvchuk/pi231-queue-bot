@@ -66,7 +66,7 @@ def get_current_date() -> date:
     return datetime.now(UK_TZ).date()
 
 
-def get_upcoming_lesson(conn, schedule_data, *, now=None, group_name=None):
+def get_upcoming_lesson(conn, schedule_data, *, now=None, group_name=None, today_lessons=None):
     """Next real lesson group within seven days, including an ongoing pair."""
     now = (now or datetime.now(UK_TZ)).astimezone(UK_TZ)
     for offset in range(7):
@@ -76,7 +76,10 @@ def get_upcoming_lesson(conn, schedule_data, *, now=None, group_name=None):
             if (working_days.get_working_saturday(conn, target.isoformat()) and
                     working_days.is_saturday_archived(target.isoformat(), now=now)):
                 continue
-        lessons, _ = get_actual_schedule(conn, schedule_data, target, group_name or config.STUDENT_GROUP)
+        if offset == 0 and today_lessons is not None:
+            lessons = today_lessons
+        else:
+            lessons, _ = get_actual_schedule(conn, schedule_data, target, group_name or config.STUDENT_GROUP)
         for number in sorted({item['number'] for item in lessons}):
             start, end = PAIR_TIMES.get(number, ('', ''))
             if not start or not end:

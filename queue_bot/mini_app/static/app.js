@@ -495,7 +495,10 @@
     const html=document.documentElement;
     html.dataset.theme=value; html.dataset.accent=presentation.accent;
     html.style.colorScheme=value; html.classList.toggle('reduce-motion',presentation.reduced);
-    const color=value==='dark'?'#111410':'#f4f5f0';
+    const themeButton=root.querySelector?.('.prototype-theme');
+    themeButton?.setAttribute('aria-label',value==='dark'?'Увімкнути світлу тему':'Увімкнути темну тему');
+    themeButton?.setAttribute('aria-pressed',String(value==='dark'));
+    const color=value==='dark'?'#11130f':'#f4f5f1';
     document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content',color);
     try {tg?.setHeaderColor?.(color);tg?.setBackgroundColor?.(color);}catch(_){}
     return value;
@@ -1575,9 +1578,35 @@
     );
   }
   function tomorrow() {
-    const next = new Date(S.data.today + "T12:00:00Z");
-    next.setUTCDate(next.getUTCDate() + 1);
-    return next.toISOString().slice(0, 10);
+    return shiftDate(S.data.today, 1);
+  }
+  function shiftDate(value, days) {
+    const date = new Date(value + "T12:00:00Z");
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+  function scheduleDates(input) {
+    const value = S.scheduleDate || S.data.today;
+    const weekday = new Date(value + "T12:00:00Z").getUTCDay();
+    const monday = shiftDate(value, -((weekday + 6) % 7));
+    const week = S.scheduleView === "week";
+    const jump = offset => week ? loadWeek(shiftDate(value, offset * 7)) : loadSchedule(shiftDate(value, offset));
+    return el("div", { class: "schedule-dates" },
+      el("div", { class: "schedule-date-row" },
+        el("button", { type: "button", class: "icon-button", "aria-label": week ? "Попередній тиждень" : "Попередній день", onclick: () => jump(-1) }, icon("back")),
+        el("label", { class: "date-control" }, icon("schedule"), input),
+        el("button", { type: "button", class: "icon-button schedule-next", "aria-label": week ? "Наступний тиждень" : "Наступний день", onclick: () => jump(1) }, icon("back")),
+      ),
+      el("div", { class: "schedule-week-strip", role: "group", "aria-label": "Дні тижня" },
+        ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"].map((label, index) => {
+          const date = shiftDate(monday, index);
+          const pressed = !week && date === value;
+          const dayName = new Date(date + "T12:00:00Z").toLocaleDateString("uk-UA", {weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Kyiv"});
+          return el("button", {type:"button", class:pressed?"active":"", "aria-pressed":String(pressed),
+            "aria-label":dayName, onclick:()=>loadSchedule(date)}, small(label), el("strong",{},Number(date.slice(-2))));
+        }),
+      ),
+    );
   }
   function schedulePage() {
     const data =
@@ -1626,15 +1655,15 @@
     });
     return el(
       "main",
-      {},
+      design ? {class:"schedule-screen"} : {},
       el(
         "div",
         { class: "page-title" },
-        small("ТВІЙ НАВЧАЛЬНИЙ ДЕНЬ"),
+        design ? null : small("ТВІЙ НАВЧАЛЬНИЙ ДЕНЬ"),
         el("h1", {}, "Розклад"),
       ),
-      el("label", { class: "date-control" }, icon("schedule"), input),
       segmentContainer,
+      design ? scheduleDates(input) : el("label", {class:"date-control"}, icon("schedule"), input),
       data?.source_day
         ? el(
             "p",
@@ -2201,7 +2230,7 @@
     enrichStudents,
   });
   design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
-    labForm, avatarFace, consultation, labText, isAdmin, render, toast, appearanceSettings, setAppearance,
+    labForm, avatarFace, consultation, labText, isAdmin, render, toast, appearanceSettings, setAppearance, toggleTheme,
     mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, installCard, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
   async function openInitialFeature() {

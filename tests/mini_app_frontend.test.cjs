@@ -573,7 +573,19 @@ for(const design of [false,true]) test('queue search combines type and personal 
   const list=()=>allNodes(root).find(n=>['subject-list','queue-list'].includes(n.className));
   const input=()=>allNodes(root).find(n=>n.tag==='input'&&n.attrs.type==='search');
   const results=()=>list().children.filter(n=>n.tag==='button');
-  const typeButton=label=>allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
+  const selectType=(key,label)=>{
+    if(design){
+      const select=allNodes(root).find(n=>n.tag==='select'&&n.attrs['aria-label']==='Тип черги');
+      select.value=key;
+      select.listeners.change();
+      assert.equal(input(),fieldBeforeFilter);
+      assert.equal(select.value,key);
+    }else{
+      const button=allNodes(root).find(n=>n.tag==='button'&&n.textContent===label);
+      button.listeners.click();
+      assert.ok(allNodes(root).some(n=>n.tag==='button'&&n.textContent===label&&n.attrs['aria-pressed']==='true'));
+    }
+  };
   const scopeButton=label=>allNodes(allNodes(root).find(n=>(n.className||'').split(' ').includes('queue-filters')))
     .find(n=>n.tag==='button'&&n.textContent.trim().startsWith(label));
   const search=value=>{const field=input(),before=renders;field.value=value;field.listeners.input();assert.equal(input(),field);assert.equal(renders,before);};
@@ -581,17 +593,15 @@ for(const design of [false,true]) test('queue search combines type and personal 
   search('  кПз  ');
   assert.equal(results().length,2);
   const fieldBeforeFilter=input();
-  typeButton('Консультації').listeners.click();
-  if(design)assert.equal(input(),fieldBeforeFilter);
+  selectType('consultation','Консультації');
   assert.equal(input().value,'  кПз  ');
-  assert.equal(typeButton('Консультації').attrs['aria-pressed'],'true');
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('Консультація'));
   scopeButton('Мої').listeners.click();
   assert.equal(results().length,0);
   assert.ok(list().textContent.includes('Нічого не знайдено'));
   assert.ok(root.textContent.includes('Знайдено: 0'));
-  typeButton('Звичайні пари').listeners.click();
+  selectType('lesson','Звичайні пари');
   assert.equal(results().length,1);
   assert.equal(app.S.queueFilter,'mine');
   search(' КОНДРАТЮК ');
@@ -600,7 +610,7 @@ for(const design of [false,true]) test('queue search combines type and personal 
   assert.equal(results().length,1);
   assert.ok(list().textContent.includes('ЛМВ'));
   assert.ok(!list().textContent.includes('Курсова'));
-  typeButton('Усі типи').listeners.click();
+  selectType('all','Усі типи');
   assert.equal(results().length,2);
   search('');
   assert.equal(results().length,4);

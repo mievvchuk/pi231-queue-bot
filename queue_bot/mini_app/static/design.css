@@ -1,4 +1,4 @@
-/* Adapted from the user-provided Figma Make OTqIq707sOJBGBTfjEhIjO export. */
+/* Mini App tokens and components adapted from the supplied Figma Make prototype. */
 @font-face {font-family:Manrope; font-weight:400; font-style:normal; font-display:swap; src:url("./manrope-400.ttf") format("truetype");}
 @font-face {font-family:Manrope; font-weight:500; font-style:normal; font-display:swap; src:url("./manrope-500.ttf") format("truetype");}
 @font-face {font-family:Manrope; font-weight:600; font-style:normal; font-display:swap; src:url("./manrope-600.ttf") format("truetype");}
@@ -22,19 +22,22 @@
 }
 
 :root, :root[data-theme] {
-  --accent: #97b83e;
-  --accent-strong: #718d22;
-  --accent-soft: #edf5d7;
-  --on-accent: #172000;
-  --bg: #f4f5f0;
-  --surface: rgba(255,255,255,.82);
+  --accent: #c8f135;
+  --accent-strong: #496400;
+  --accent-soft: #eef7ce;
+  --on-accent: #151711;
+  --bg: #f4f5f1;
+  --surface: #fff;
   --surface-solid: #fff;
-  --surface-2: #eff1eb;
-  --text: #182018;
-  --muted: #687067;
-  --border: rgba(36,48,34,.1);
-  --border-strong: rgba(36,48,34,.2);
-  --shadow: 0 12px 40px rgba(40,54,36,.08);
+  --surface-2: #edefe9;
+  --text: #171916;
+  --muted: #60665d;
+  --border: #e4e7df;
+  --border-strong: #c9cfc2;
+  --shadow: none;
+  --spotlight: #171916;
+  --on-spotlight: #f4f5f1;
+  --spotlight-muted: #c0c5ba;
   --danger: #bc3e47;
   --danger-soft: #fae9e9;
   --warning: #a46612;
@@ -43,23 +46,24 @@
   --success-soft: #e2f5e9;
   min-height: 100vh;
   color: var(--text);
-  background:
-    radial-gradient(circle at 80% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 35%),
-    var(--bg);
+  background: var(--bg);
   transition: color .2s ease, background-color .2s ease;
 }
 
 :root[data-theme="dark"] {
-  --bg: #111410;
-  --surface: rgba(28,33,26,.84);
-  --surface-solid: #1c211a;
-  --surface-2: #252b22;
-  --text: #f1f4ec;
-  --muted: #a6afa1;
-  --border: rgba(237,244,230,.1);
-  --border-strong: rgba(237,244,230,.2);
-  --shadow: 0 16px 48px rgba(0,0,0,.22);
-  --accent-soft: color-mix(in srgb, var(--accent) 20%, #1c211a);
+  --bg: #11130f;
+  --surface: #1b1e18;
+  --surface-solid: #1b1e18;
+  --surface-2: #252920;
+  --text: #f1f3ed;
+  --muted: #a7aca2;
+  --border: #30352b;
+  --border-strong: #4b5544;
+  --spotlight: #eff1ea;
+  --on-spotlight: #151711;
+  --spotlight-muted: #51584e;
+  --danger: #ff8b83;
+  --warning: #f0bd4e;
   --danger-soft: #3b2326;
   --warning-soft: #3b3020;
   --success-soft: #20382b;
