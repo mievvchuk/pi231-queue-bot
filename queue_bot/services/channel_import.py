@@ -13,12 +13,12 @@ from bs4 import BeautifulSoup
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from queue_bot import config
-from queue_bot.services import recognition, diagnostics
+from queue_bot.services import recognition, diagnostics, replacements
 from queue_bot.services.errors import BotError, UnreadableTable
 
 log = logging.getLogger(__name__)
 
-# Bump when recognition changes: drafts dated today or later are recognized and asked about once more.
+# Bump when recognition changes to retry unresolved drafts dated today or later.
 RECOGNIZER_VERSION = 5
 # One table arrives as one photo or two halves; larger albums are not tables.
 MAX_TABLE_PHOTOS = 2
@@ -108,6 +108,13 @@ async def download_post_images(session, post, channel):
                     log.warning('Could not refresh Telegram photo URL for post %s', post['id'])
 
 
+def needs_recognition_retry(conn, draft, today):
+    if (not draft or draft.get('status') != 'pending' or draft.get('version', 1) >= RECOGNIZER_VERSION
+            or (draft.get('date') or '') < today):
+        return False
+    return not replacements.get_replacements(conn, date=draft['date'], group_name=config.STUDENT_GROUP)
+
+
 async def poll_once(bot, conn, session):
     channel = config.REPLACEMENTS_CHANNEL
     set_state(conn, 'channel_last_attempt', datetime.datetime.now(ZoneInfo(config.TIMEZONE)).isoformat())
@@ -125,20 +132,23 @@ async def poll_once(bot, conn, session):
     stale = set()
     for post in posts:
         old = get_state(conn, f'channel_draft:{channel}:{post["id"]}')
-        if old and old.get('version', 1) < RECOGNIZER_VERSION and old.get('date', '') >= today:
+        if needs_recognition_retry(conn, old, today):
             stale.add(post['id'])
-    # New posts first, then one-time re-asks; at most one AI request per poll (free tiers limit tokens per minute).
+    # New posts first, then a retry for at most one draft/album per poll.
     candidates = candidates + [p for p in posts if p['id'] in stale and p not in candidates]
     set_state(conn, 'channel_latest_post', posts[-1]['id'])
     recognized = False
     for post in candidates:
         key = f'channel_draft:{channel}:{post["id"]}'
         draft = get_state(conn, key)
+        retrying = post['id'] in stale
+        if retrying and not needs_recognition_retry(conn, draft, today):
+            continue
         if draft is None and len(post['photos']) > MAX_TABLE_PHOTOS:
             # A table is one or two photos; bigger albums in this channel are ads. Do not spend an AI request on them.
             draft = dict(source=post['url'], status='skipped', reason='album', notified=True)
             set_state(conn, key, draft)
-        if draft is None or post['id'] in stale:
+        if draft is None or retrying:
             if recognized:
                 break
             recognized = True
@@ -148,6 +158,8 @@ async def poll_once(bot, conn, session):
                     images, config.STUDENT_GROUP, conn, allow_empty=True)
                 datetime.date.fromisoformat(result['date'])
             except UnreadableTable as error:
+                if retrying and not needs_recognition_retry(conn, get_state(conn, key), today):
+                    continue
                 # Not a table (an announcement, a blurry shot): retrying the same photo every minute would block
                 # every later post forever, so hand it to the owner once and move on.
                 set_state(conn, key, dict(source=post['url'], status='failed', reason=str(error)[:700],
@@ -158,21 +170,22 @@ async def poll_once(bot, conn, session):
                                        'Перевірте фото вручну; бот перейшов до наступних дописів.')
                 set_state(conn, cursor_key, max(post['id'], get_state(conn, cursor_key) or 0))
                 continue
+            if retrying and not needs_recognition_retry(conn, get_state(conn, key), today):
+                continue
             draft = dict(result, source=post['url'], status='pending', version=RECOGNIZER_VERSION,
                          photo_count=len(images))
             if draft['date'] < today:
                 # Caught up on an old post: its day is over, asking to announce it would only be noise.
                 draft.update(status='expired', notified=True)
             set_state(conn, key, draft)
-        if not draft.get('notified'):
-            from queue_bot.services.replacements import format_review
-            text = '🔁 <b>Повторне розпізнавання</b>\n' if post['id'] in stale else ''
+        if draft['status'] == 'pending' and not draft.get('notified'):
+            text = '🔁 <b>Повторне розпізнавання</b>\n' if retrying else ''
             text += f'📷 <a href="{post["url"]}">Допис із замінами</a>\n\n'
-            text += format_review(draft['date'], draft['replacements'])
+            text += replacements.format_review(draft['date'], draft['replacements'])
             keyboard = approval_keyboard(post['id'])
             await bot.send_message(config.OWNER_ID, text, reply_markup=keyboard)
-            draft['notified'] = True
-            set_state(conn, key, draft)
+            if get_state(conn, key) == draft:
+                set_state(conn, key, dict(draft, notified=True))
         set_state(conn, cursor_key, max(post['id'], get_state(conn, cursor_key) or 0))
         log.info('Channel post %s processed; approval draft delivered', post['id'])
     set_state(conn, 'channel_last_success', datetime.datetime.now(ZoneInfo(config.TIMEZONE)).isoformat())

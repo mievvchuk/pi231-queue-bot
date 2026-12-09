@@ -282,7 +282,7 @@ async def test_old_draft_for_upcoming_date_is_asked_again_once(conn, monkeypatch
     monkeypatch.setattr(channel, 'parse_posts', lambda *_: [dict(id=i, photos=['image'], url=f'https://t.me/replacements_xpk/{i}') for i in (830, 837)])
     channel.set_state(conn, 'channel_cursor:replacements_xpk', 837)
     channel.set_state(conn, 'channel_draft:replacements_xpk:830', dict(date=past, replacements=[], status='confirmed', notified=True))
-    channel.set_state(conn, 'channel_draft:replacements_xpk:837', dict(date=upcoming, replacements=[], status='confirmed', notified=True))
+    channel.set_state(conn, 'channel_draft:replacements_xpk:837', dict(date=upcoming, replacements=[], status='pending', notified=True))
     recognize = AsyncMock(return_value=dict(date=upcoming, replacements=[], confidence=.95))
     monkeypatch.setattr(recognition, 'recognize_replacements_from_images', recognize)
     bot = MagicMock(send_message=AsyncMock())
@@ -292,6 +292,49 @@ async def test_old_draft_for_upcoming_date_is_asked_again_once(conn, monkeypatch
     assert 'Повторне розпізнавання' in bot.send_message.call_args.args[1]
     assert channel.get_state(conn, 'channel_draft:replacements_xpk:837')['status'] == 'pending'
     assert channel.get_state(conn, 'channel_cursor:replacements_xpk') == 837
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status,manual', [('confirmed', False), ('rejected', False), ('pending', True)])
+async def test_recognizer_upgrade_skips_reviewed_or_manually_entered_replacements(conn, monkeypatch, status, manual):
+    import datetime
+    upcoming = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+    _channel_page(monkeypatch, [(899, 2)])
+    channel.set_state(conn, 'channel_cursor:replacements_xpk', 899)
+    key = 'channel_draft:replacements_xpk:899'
+    draft = dict(date=upcoming, replacements=[], status=status, notified=True, version=4)
+    channel.set_state(conn, key, draft)
+    if manual:
+        replacements.save_replacement(conn, dict(date=upcoming, lesson_number=3, new_subject='Внесена пара'))
+    recognize = AsyncMock()
+    monkeypatch.setattr(recognition, 'recognize_replacements_from_images', recognize)
+    bot = AsyncMock()
+    await channel.poll_once(bot, conn, None)
+    recognize.assert_not_awaited()
+    bot.send_message.assert_not_awaited()
+    assert channel.get_state(conn, key) == draft
+
+
+@pytest.mark.asyncio
+async def test_recheck_failure_does_not_overwrite_draft_confirmed_during_recognition(conn, monkeypatch):
+    import datetime
+    from queue_bot.services.errors import UnreadableTable
+    upcoming = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
+    _channel_page(monkeypatch, [(899, 2)])
+    channel.set_state(conn, 'channel_cursor:replacements_xpk', 899)
+    key = 'channel_draft:replacements_xpk:899'
+    draft = dict(date=upcoming, replacements=[], status='pending', notified=True, version=4)
+    channel.set_state(conn, key, draft)
+
+    async def recognize(*args, **kwargs):
+        channel.set_state(conn, key, dict(draft, status='confirmed'))
+        raise UnreadableTable('Таблиця нечітка')
+
+    monkeypatch.setattr(recognition, 'recognize_replacements_from_images', recognize)
+    bot = AsyncMock()
+    await channel.poll_once(bot, conn, None)
+    bot.send_message.assert_not_awaited()
+    assert channel.get_state(conn, key) == dict(draft, status='confirmed')
 
 
 @pytest.mark.asyncio
