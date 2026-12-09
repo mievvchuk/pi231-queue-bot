@@ -97,15 +97,16 @@ def lesson_pairs(hours) -> list[int]:
     return pairs if all(1 <= p <= 5 for p in pairs) else []
 
 
+GROUP_TOKEN = re.compile(r"(?<!\w)(?:([^\W\d_]+)[ \t]*[-‐‑‒–—−]?[ \t]*)?([0-9]{3})(?!\w)")
+
+
 def expand_groups(cell: str) -> set[str]:
-    """'КІ-231,233, ПІ-231,232' -> {КІ-231, КІ-233, ПІ-231, ПІ-232} in normalized form."""
+    """Read full codes and numeric continuations in a shared or wrapped group cell."""
     groups, prefix = set(), ""
-    for part in (p.strip() for p in re.split(r"[,;]", str(cell))):
-        if part.isdigit():
-            groups.add(normalize_group(prefix + part))
-        elif part:
-            groups.add(normalize_group(part))
-            prefix = re.sub(r"\d+$", "", part)  # a bare number reuses the latest prefix, not the first one
+    for named_prefix, number in GROUP_TOKEN.findall(str(cell)):
+        prefix = named_prefix or prefix
+        if prefix:
+            groups.add(normalize_group(prefix + number))
     return groups
 
 
@@ -341,13 +342,53 @@ def _vision_message(prompt, images, provider_name):
     }
 
 
+def _merge_album_pages(pages, *, allow_empty):
+    if any(not isinstance(page, dict) or not isinstance(page.get("rows"), list) for page in pages):
+        raise UnreadableTable("Не вдалося отримати рядки з кожного фото альбому.")
+    if allow_empty and any(page.get("tableReadable") is not True for page in pages):
+        raise UnreadableTable("Не всі фото альбому вдалося прочитати. Перевірте обидві сторінки вручну.")
+
+    dates, date_texts, weeks = set(), [], set()
+    for page in pages:
+        text = page.get("dateText")
+        written = parse_date(text.splitlines()) if isinstance(text, str) else None
+        if written:
+            date_texts.append(text)
+        if day := written or page.get("date"):
+            if not isinstance(day, str):
+                raise UnreadableTable("ШІ повернув некоректну дату сторінки.")
+            dates.add(day)
+        if page.get("headerWeekType") in ("numerator", "denominator"):
+            weeks.add(page["headerWeekType"])
+    if len(dates) > 1 or len(weeks) > 1:
+        raise UnreadableTable("На фото різні дати або типи тижня. Перевірте, чи це сторінки однієї таблиці.")
+
+    try:
+        scores = [float(page.get("confidence", 0)) for page in pages]
+    except (ValueError, TypeError) as error:
+        raise UnreadableTable("ШІ не визначив впевненість для кожної сторінки.") from error
+    if any(not math.isfinite(score) or not 0 <= score <= 1 for score in scores):
+        raise UnreadableTable("Некоректна впевненість розпізнавання однієї зі сторінок.")
+
+    result = {
+        "date": next(iter(dates), None),
+        "dateText": date_texts[0] if date_texts else None,
+        "headerWeekType": next(iter(weeks), None),
+        "confidence": min(scores),
+        "tableReadable": all(page.get("tableReadable") is True for page in pages),
+        "noReplacements": all(page.get("noReplacements") is True for page in pages),
+    }
+    for key in ("rows", "notes", "unparsedNotes", "scheduleOverrides"):
+        result[key] = [item for page in pages if isinstance(page.get(key), list) for item in page[key]]
+    return result
+
+
 async def _request_vision(url, headers, payload, provider_name, model_name):
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)) as resp:
                 if resp.status != 200:
-                    err_body = await resp.text()
-                    log.error(f"{provider_name} API error {resp.status}: {err_body}")
+                    log.error("%s vision API returned HTTP %s", provider_name, resp.status)
                     reasons = {
                         401: "ключ RECOGNITION_API_KEY недійсний або видалений",
                         402: "на балансі провайдера (OpenRouter) закінчились кошти — поповніть кредити",
@@ -368,9 +409,14 @@ async def _request_vision(url, headers, payload, provider_name, model_name):
                             "або оберіть модель без режиму міркування" if choice.get("finish_reason") == "length"
                             else "модель повернула порожню відповідь")
                     raise BotError(f"{provider_name} не повернув таблицю: {hint}.")
+                if choice.get("finish_reason") == "length":
+                    raise UnreadableTable(f"{provider_name} обірвав таблицю на ліміті відповіді. Збільште RECOGNITION_MAX_TOKENS.")
                 # Without JSON mode some models wrap the answer in ```json fences.
                 fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.DOTALL)
-                return json.loads(fenced[1] if fenced else content)
+                try:
+                    return json.loads(fenced[1] if fenced else content)
+                except json.JSONDecodeError as error:
+                    raise UnreadableTable(f"{provider_name} повернув неповну або некоректну таблицю.") from error
     except BotError:
         raise
     except Exception as e:
@@ -384,12 +430,13 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         raise BotError("⚠️ Для розпізнавання замін через ШІ потрібен RECOGNITION_API_KEY.")
     url, model_name, provider_name = config.recognition_settings()
     # Nemotron VL picked another group's row or nothing when asked for one group, so NVIDIA always copies the table.
-    whole_table = provider_name == "NVIDIA" or config.RECOGNITION_MAX_TOKENS >= WHOLE_TABLE_MIN_TOKENS
+    whole_table = (provider_name == "NVIDIA" or config.RECOGNITION_MAX_TOKENS >= WHOLE_TABLE_MIN_TOKENS
+                   or (len(images) > 1 and provider_name in {"OpenAI", "OpenRouter"}))
     # A 54-row table took ~1600 output tokens; keep headroom even if an old 900 limit is still set.
     max_tokens = max(config.RECOGNITION_MAX_TOKENS, 4096) if whole_table else config.RECOGNITION_MAX_TOKENS
     originals = images
+    images = [enlarge(part) for part in images]
     if whole_table:
-        images = [enlarge(part) for part in images]
         rows_rule = (
             "Перепиши в rows ВСЮ таблицю дослівно, рядок за рядком згори донизу, нічого не пропускаючи і нічого не вигадуючи.\n"
             "Кожен рядок — масив із 6 рядків: [Група, №, Кого замінили, Предмет, Викладач, Ауд.]. Порожня (об'єднана) клітинка — \"\".\n"
@@ -400,9 +447,10 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         rows_scope = "rows — усі рядки таблиці."
     else:
         rows_rule = (
-            f"Знайди рядок, у клітинці 'Група' якого написано саме {group_name}. Перепиши в rows дослівно цей рядок і всі рядки ОДРАЗУ під ним, "
-            "у яких клітинка 'Група' порожня (об'єднана), до першого рядка з іншою групою. Інші групи не переписуй. Нічого не вигадуй.\n"
-            f"- group: для першого рядка '{group_name}', для наступних об'єднаних — порожній рядок \"\".\n"
+            f"Включи всі рядки, у чиїй клітинці груп є {group_name}: окремо або у спільному списку на кількох рядках. "
+            "Переписуй такі клітинки цілком і дослівно. Включи також порожні клітинки групи під збігом до наступної назви.\n"
+            f"- group: оригінальний текст клітинки, наприклад 'КІ-231,233 ПІ-231,232', або порожній рядок для продовження. "
+            f"Не замінюй текст клітинки на {group_name}.\n"
             "- lessons: текст стовпця '№' без змін: академічні години ('1-2', '3-6', '9-10') або час початку ('8:30', '11:50').\n"
             "- replaced: 'Кого замінили' або \"\"; subject: 'Предмет' дослівно (скорочення не розшифровуй); teacher: 'Викладач'; room: 'Ауд.'.\n"
             f"Групу {group_name} не плутай з КІ-231, ПІ-241, ПІ-232 тощо: збіг має бути повний. Якщо такого рядка немає — rows=[].\n"
@@ -446,6 +494,8 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         '  "unparsedNotes": [],\n'
         '  "headerWeekType": "denominator",\n'
         '  "notes": ["<дослівний текст примітки над таблицею>"],\n'
+        + ('  "tableReadable": true,\n'
+           + ('' if whole_table else '  "noReplacements": false,\n') if allow_empty else '')
         + rows_template +
         '}\n'
         'Значення в кутових дужках — лише шаблон: заповни їх тим, що реально видно на фото, нічого не копіюй із шаблону. '
@@ -477,7 +527,19 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         "max_tokens": max_tokens,
     }
 
-    result = await _request_vision(url, headers, payload, provider_name, model_name)
+    if len(images) == 1:
+        result = await _request_vision(url, headers, payload, provider_name, model_name)
+    else:
+        pages = []
+        for index, image in enumerate(images, 1):
+            page_prompt = prompt + (
+                f"\nТут лише сторінка {index} з {len(images)}. Перепиши тільки те, що видно на цій сторінці. "
+                "Без надрукованої шапки поверни dateText=null, date=null, headerWeekType=null і порожні примітки. "
+                "Відсутня шапка не заважає прочитати видимі рядки таблиці."
+            )
+            page_payload = {**payload, "messages": [_vision_message(page_prompt, [image], provider_name)]}
+            pages.append(await _request_vision(url, headers, page_payload, provider_name, model_name))
+        result = _merge_album_pages(pages, allow_empty=allow_empty)
     if isinstance(result, dict):
         date_text = result.get("dateText")
         if isinstance(date_text, str) and (written := parse_date(date_text.splitlines())):
@@ -508,6 +570,8 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
                     if isinstance(text, str) and (written := parse_date(text.splitlines())):
                         result["date"] = written
     if whole_table and isinstance(result, dict) and isinstance(result.get("rows"), list):
+        if any(isinstance(row, list) and len(row) != len(ROW_FIELDS) for row in result["rows"]):
+            raise UnreadableTable("ШІ змістив або пропустив стовпці таблиці. Перевірте фото вручну.")
         result["rows"] = [dict(zip(ROW_FIELDS, (" ".join(str(cell or "").split()) for cell in row))) if isinstance(row, list) else row
                           for row in result["rows"]]
         # Code, not the model, decides there is nothing for the group: the caller still requires no picked rows.
@@ -592,7 +656,8 @@ def _parse_result(result, group_name: str, next_work_date: str, allow_empty: boo
                     "room": str(r.get("room")) if r.get("room") is not None else None,
                 })
 
-    filtered = resolve_header_notes(result, date_str, group_name, filtered, schedule_data)
+    unique = {(row["lesson_number"], row["new_subject"], row["teacher"], row["room"]): row for row in filtered}
+    filtered = resolve_header_notes(result, date_str, group_name, list(unique.values()), schedule_data)
     absent = result.get("noReplacements") is True
     if not filtered and not (allow_empty and result.get("tableReadable") is True and absent and confidence >= 0.8 and not raw_replacements):
         raise BotError(f"Для групи {group_name} замін на фото не знайдено.")

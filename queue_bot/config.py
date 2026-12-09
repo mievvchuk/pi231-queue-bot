@@ -84,6 +84,8 @@ GROQ_API_URL = os.getenv('GROQ_API_URL', 'https://api.groq.com/openai/v1/chat/co
 GROQ_MODEL = os.getenv('GROQ_MODEL', 'qwen/qwen3.8-27b')
 OPENAI_API_URL = os.getenv('OPENAI_API_URL', 'https://api.openai.com/v1/chat/completions')
 OPENAI_MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
+OPENROUTER_API_URL = os.getenv('OPENROUTER_API_URL', 'https://openrouter.ai/api/v1/chat/completions')
+OPENROUTER_MODEL = os.getenv('OPENROUTER_MODEL', OPENAI_MODEL if '/' in OPENAI_MODEL else f'openai/{OPENAI_MODEL}')
 NVIDIA_API_URL = os.getenv('NVIDIA_API_URL', 'https://integrate.api.nvidia.com/v1/chat/completions')
 NVIDIA_MODEL = os.getenv('NVIDIA_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
 # NVIDIA's 120B vision model is slower and needs room to answer; Groq's free tier caps output at 1000 tokens/min.
@@ -99,12 +101,16 @@ def recognition_settings():
             provider = 'groq'
         elif RECOGNITION_API_KEY.startswith('nvapi-'):
             provider = 'nvidia'
+        elif RECOGNITION_API_KEY.startswith('sk-or-'):
+            provider = 'openrouter'
         else:
             provider = 'openai'
     if provider == 'groq':
         return GROQ_API_URL, GROQ_MODEL, 'Groq'
     if provider == 'nvidia':
         return NVIDIA_API_URL, NVIDIA_MODEL, 'NVIDIA'
+    if provider == 'openrouter':
+        return OPENROUTER_API_URL, OPENROUTER_MODEL, 'OpenRouter'
     return OPENAI_API_URL, OPENAI_MODEL, 'OpenAI'
 
 
@@ -152,9 +158,9 @@ def validate_runtime():
         raise RuntimeError('NOTIFICATION_TIME must use HH:MM')
     if LOG_LEVEL not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
         raise RuntimeError('LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL')
-    if RECOGNITION_PROVIDER not in {'disabled', 'auto', 'groq', 'openai', 'nvidia'}:
-        raise RuntimeError('RECOGNITION_PROVIDER must be disabled, auto, groq, openai or nvidia')
-    if RECOGNITION_PROVIDER in {'groq', 'openai', 'nvidia'} and not RECOGNITION_API_KEY:
+    if RECOGNITION_PROVIDER not in {'disabled', 'auto', 'groq', 'openai', 'openrouter', 'nvidia'}:
+        raise RuntimeError('RECOGNITION_PROVIDER must be disabled, auto, groq, openai, openrouter or nvidia')
+    if RECOGNITION_PROVIDER in {'groq', 'openai', 'openrouter', 'nvidia'} and not RECOGNITION_API_KEY:
         raise RuntimeError('Set RECOGNITION_API_KEY or disable recognition')
     if GROUP_CHAT_ID and not GROUP_CHAT_ID.lstrip('-').isdigit():
         raise RuntimeError('GROUP_CHAT_ID must be a Telegram chat ID')

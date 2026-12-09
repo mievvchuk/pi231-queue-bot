@@ -95,14 +95,18 @@ async def test_recognition_rejects_invalid_photo_batches_before_api(images):
 
 
 @pytest.mark.asyncio
-async def test_both_images_share_one_vision_request_and_header_context(monkeypatch):
+async def test_both_images_are_read_separately_and_share_header_context(monkeypatch):
     monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'offline-test')
     monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'groq')
-    payload = {'date': '2026-10-30', 'confidence': .99,
-               'scheduleOverrides': [{'targetPair': 4, 'sourceDay': 'thursday', 'sourcePair': 1, 'weekType': 'denominator'}],
-               'replacements': [{'group': 'ПІ-231', 'lessonNumber': 3, 'lessons': '5-6', 'newSubject': 'Філософія', 'teacher': 'Багас', 'room': '138'}]}
+    header = {'date': '2026-10-30', 'confidence': .99, 'rows': [],
+              'scheduleOverrides': [{'targetPair': 4, 'sourceDay': 'thursday', 'sourcePair': 1, 'weekType': 'denominator'}]}
+    continuation = {'date': None, 'confidence': .98,
+                    'rows': [{'group': 'КІ-231,233 ПІ-231,232', 'lessons': '5-6',
+                              'subject': 'Філософія', 'teacher': 'Багас', 'room': '138'}]}
     response = MagicMock(status=200)
-    response.json = AsyncMock(return_value={'choices': [{'message': {'content': json.dumps(payload)}}]})
+    response.json = AsyncMock(side_effect=[
+        {'choices': [{'message': {'content': json.dumps(payload)}}]} for payload in (header, continuation)
+    ])
     request_context = MagicMock()
     request_context.__aenter__ = AsyncMock(return_value=response)
     session = MagicMock()
@@ -112,10 +116,20 @@ async def test_both_images_share_one_vision_request_and_header_context(monkeypat
     monkeypatch.setattr(recognition.aiohttp, 'ClientSession', lambda: session_context)
     result = await recognition.recognize_replacements_from_images([b'header', b'continuation'])
     assert [(x['lesson_number'], x['new_subject']) for x in result['replacements']] == [(3, 'Філософія'), (4, 'Людино-машинна взаємодія')]
-    session.post.assert_called_once()
-    content = session.post.call_args.kwargs['json']['messages'][0]['content']
-    assert [x['image_url']['url'] for x in content if x['type'] == 'image_url'] == [
-        'data:image/jpeg;base64,' + base64.b64encode(x).decode() for x in (b'header', b'continuation')]
+    assert session.post.call_count == 2
+    for request, image in zip(session.post.call_args_list, (b'header', b'continuation')):
+        content = request.kwargs['json']['messages'][0]['content']
+        assert [x['image_url']['url'] for x in content if x['type'] == 'image_url'] == [
+            'data:image/jpeg;base64,' + base64.b64encode(image).decode()]
+
+
+def test_album_never_reports_no_changes_if_one_page_is_unreadable():
+    pages = [
+        {'date': '2026-12-09', 'confidence': .99, 'rows': [], 'tableReadable': True, 'noReplacements': True},
+        {'date': None, 'confidence': .99, 'rows': [], 'tableReadable': False, 'noReplacements': True},
+    ]
+    with pytest.raises(recognition.UnreadableTable):
+        recognition._merge_album_pages(pages, allow_empty=True)
 
 
 @pytest.mark.asyncio

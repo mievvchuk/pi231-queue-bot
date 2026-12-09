@@ -19,7 +19,7 @@ from queue_bot.services.errors import BotError, UnreadableTable
 log = logging.getLogger(__name__)
 
 # Bump when recognition changes: drafts dated today or later are recognized and asked about once more.
-RECOGNIZER_VERSION = 4
+RECOGNIZER_VERSION = 5
 # One table arrives as one photo or two halves; larger albums are not tables.
 MAX_TABLE_PHOTOS = 2
 
@@ -95,12 +95,17 @@ async def download_post_images(session, post, channel):
             log.warning('Telegram photo download failed for post %s, attempt %s: %s',
                         post['id'], attempt + 1, type(error).__name__)
             await asyncio.sleep(2 * (attempt + 1))
-            try:
-                page = await read_bounded(session, post['url'] + '?embed=1&mode=tme', 4 * 1024 * 1024)
-                refreshed = parse_posts(page.decode('utf-8'), channel)
-                current = next((item for item in refreshed if item['id'] == post['id']), current)
-            except (aiohttp.ClientError, asyncio.TimeoutError, UnicodeError):
-                log.warning('Could not refresh Telegram photo URL for post %s', post['id'])
+            for source in (post['url'] + '?embed=1&mode=tme', f'https://t.me/s/{channel}'):
+                try:
+                    page = await read_bounded(session, source, 4 * 1024 * 1024)
+                    refreshed = parse_posts(page.decode('utf-8'), channel)
+                    album = next((item for item in refreshed if item['id'] == post['id']
+                                  and len(item['photos']) == len(post['photos'])), None)
+                    if album:
+                        current = album
+                        break
+                except (aiohttp.ClientError, asyncio.TimeoutError, UnicodeError):
+                    log.warning('Could not refresh Telegram photo URL for post %s', post['id'])
 
 
 async def poll_once(bot, conn, session):
@@ -153,7 +158,8 @@ async def poll_once(bot, conn, session):
                                        'Перевірте фото вручну; бот перейшов до наступних дописів.')
                 set_state(conn, cursor_key, max(post['id'], get_state(conn, cursor_key) or 0))
                 continue
-            draft = dict(result, source=post['url'], status='pending', version=RECOGNIZER_VERSION)
+            draft = dict(result, source=post['url'], status='pending', version=RECOGNIZER_VERSION,
+                         photo_count=len(images))
             if draft['date'] < today:
                 # Caught up on an old post: its day is over, asking to announce it would only be noise.
                 draft.update(status='expired', notified=True)

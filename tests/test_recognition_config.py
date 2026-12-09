@@ -72,6 +72,12 @@ async def test_nvidia_key_selects_nvidia_endpoint_without_json_mode_and_accepts_
     assert 'detail' not in image
 
 
+def test_openrouter_key_in_auto_mode_uses_openrouter_endpoint(monkeypatch):
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'auto')
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'sk-or-test')
+    assert config.recognition_settings() == (config.OPENROUTER_API_URL, config.OPENROUTER_MODEL, 'OpenRouter')
+
+
 @pytest.mark.asyncio
 async def test_retired_model_410_names_the_model_setting(monkeypatch):
     from queue_bot.services.errors import BotError

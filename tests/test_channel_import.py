@@ -52,8 +52,8 @@ async def test_empty_requires_explicit_readable_table(conn, monkeypatch, readabl
     context.__aenter__ = AsyncMock(return_value=session)
     monkeypatch.setattr(recognition.aiohttp, 'ClientSession', lambda: context)
     if accepted:
-        assert (await recognition.recognize_replacements_from_images([b'a', b'b'], conn=conn, allow_empty=True))['replacements'] == []
-        assert len(session.post.call_args.kwargs['json']['messages'][0]['content']) == 3
+        assert (await recognition.recognize_replacements_from_images([b'a'], conn=conn, allow_empty=True))['replacements'] == []
+        assert len(session.post.call_args.kwargs['json']['messages'][0]['content']) == 2
     else:
         with pytest.raises(BotError):
             await recognition.recognize_replacements_from_images([b'a'], conn=conn, allow_empty=True)
@@ -103,6 +103,26 @@ async def test_download_refreshes_embed_after_cdn_500(monkeypatch):
     post = dict(id=828, photos=['https://cdn4.telesco.pe/file/old'], url='https://t.me/replacements_xpk/828')
     assert await channel.download_post_images(None, post, 'replacements_xpk') == [b'\xff\xd8\xffimage']
     assert read.call_args_list[-1].args[1] == 'https://cdn4.telesco.pe/file/new'
+
+
+@pytest.mark.asyncio
+async def test_single_photo_embed_does_not_replace_two_photo_album(monkeypatch):
+    import aiohttp
+
+    def markup(*photos):
+        tags = ''.join(f'<a class="tgme_widget_message_photo_wrap" style="background-image:url(\'https://cdn4.telesco.pe/file/{name}\')"></a>'
+                       for name in photos)
+        return ('<div class="tgme_widget_message" data-post="replacements_xpk/899">'
+                + tags + '</div>').encode()
+
+    post = channel.parse_posts(markup('old-a', 'old-b').decode(), 'replacements_xpk')[0]
+    error = aiohttp.ClientResponseError(MagicMock(), (), status=500)
+    image_a, image_b = b'\xff\xd8\xffa', b'\xff\xd8\xffb'
+    read = AsyncMock(side_effect=[image_a, error, markup('new-a'), markup('new-a', 'new-b'), image_a, image_b])
+    monkeypatch.setattr(channel, 'read_bounded', read)
+    monkeypatch.setattr(channel.asyncio, 'sleep', AsyncMock())
+    assert await channel.download_post_images(None, post, 'replacements_xpk') == [image_a, image_b]
+    assert read.call_args_list[3].args[1] == 'https://t.me/s/replacements_xpk'
 
 
 @pytest.mark.asyncio

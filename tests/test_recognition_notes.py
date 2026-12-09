@@ -147,6 +147,21 @@ def test_hours_and_group_cells():
     assert recognition.expand_groups('КІ-251,252,253') == {recognition.normalize_group(g) for g in ('КІ-251', 'КІ-252', 'КІ-253')}
 
 
+@pytest.mark.parametrize('separator', ['\n', ' ', ', '])
+def test_joint_group_cell_keeps_both_programs_and_following_pairs(separator):
+    groups = 'КІ-231,233' + separator + 'ПІ-231,232'
+    assert recognition.expand_groups(groups) == {
+        recognition.normalize_group(group) for group in ('КІ-231', 'КІ-233', 'ПІ-231', 'ПІ-232')
+    }
+    rows = [
+        {'group': 'ПІ-241', 'lessons': '3-4', 'subject': 'Інша група'},
+        {'group': groups, 'lessons': '5-6', 'subject': 'Психологічна підготовка', 'room': '138'},
+        {'group': '', 'lessons': '7-8', 'subject': 'Основи національного спротиву', 'room': '111'},
+        {'group': '', 'lessons': '9-10', 'subject': 'Військова топографія та навігація', 'room': '111'},
+    ]
+    assert [row['lessonNumber'] for row in recognition.rows_to_replacements(rows, 'ПІ-231')] == [3, 4, 5]
+
+
 @pytest.mark.asyncio
 async def test_full_table_rows_pick_only_target_group_and_header_slot(vision, monkeypatch):
     data, recognize, source, _ = vision
