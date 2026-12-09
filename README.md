@@ -188,10 +188,9 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `LAB_CATALOG_PATH` | Optional lab catalog JSON file |
 | `MINI_APP_URL` | Optional public HTTPS URL ending in `/app/` to expose Mini App launch controls |
 | `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET` | Optional Telegram Login credentials for browser/PWA access; both required together with `MINI_APP_URL` |
-| `RECOGNITION_PROVIDER` | `disabled`, `auto`, `groq`, `openai`, or `nvidia`. With no API key, `auto` disables photo recognition. |
-| `RECOGNITION_API_KEY` | Key for optional image recognition; `OPENAI_API_KEY` is supported as a fallback |
-| `GROQ_MODEL`, `OPENAI_MODEL` | Recognition model selection |
-| `GROQ_API_URL`, `OPENAI_API_URL` | Recognition API endpoints |
+| `NVIDIA_API_KEY` | NVIDIA key for image recognition. Existing `RECOGNITION_API_KEY` values with the `nvapi-` prefix also work. |
+| `RECOGNITION_PROVIDER` | Optional. Set `disabled` to turn off recognition or `nvidia` to require an NVIDIA key. |
+| `NVIDIA_MODEL`, `NVIDIA_API_URL` | NVIDIA vision model and API endpoint. |
 | `RECOGNITION_TIMEOUT_SECONDS` | Recognition timeout (default: 120 seconds for NVIDIA, 45 otherwise) |
 | `HTTP_HOST`, `PORT` | Web server binding (defaults: `0.0.0.0`, `8080`) |
 | `LOG_LEVEL` | Logging level (default: `INFO`) |
@@ -201,7 +200,7 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `ENV_FILE` | Alternate environment file path, set before launching |
 | `TEST_DATABASE_URL` | **Test-only** separate PostgreSQL database for integration tests |
 
-Recognition is optional. In `auto` mode, the service selects Groq for `gsk_`-prefixed keys and OpenAI otherwise. Without a configured public Mini App URL, the existing Telegram bot controls remain usable.
+An NVIDIA key enables photo recognition. Without a configured public Mini App URL, the Telegram bot controls remain usable.
 
 ## Mini App and deployment
 

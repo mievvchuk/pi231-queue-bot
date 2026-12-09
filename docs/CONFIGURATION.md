@@ -17,8 +17,8 @@
 - `MINI_APP_URL`: HTTPS-адреса цього самого Render-сервісу, наприклад `https://your-bot.onrender.com/app/`. Додає запуск Mini App з меню та додатковою кнопкою в головному меню; наявні кнопки залишаються. Без нового ключа або окремої бази. Порожнє значення не додає кнопку. Покроково: [MINI_APP.md](MINI_APP.md).
 - `GROUP_CHAT_ID`: ID групи; значення, збережене через меню бота в базі, має пріоритет.
 - `STUDENT_GROUP`, `TZ`, `NOTIFICATION_TIME`: група, часовий пояс і час вечірнього розкладу. Поточні типові значення: ПІ-231, Europe/Kyiv, 17:00.
-- `RECOGNITION_PROVIDER` підтримує `auto`, `groq`, `openai`, `nvidia` і `disabled`. Для розпізнавання фото замін через ШІ задайте `RECOGNITION_API_KEY` або `OPENAI_API_KEY`. За префіксом ключа `auto` обирає Groq для `gsk_`, NVIDIA для `nvapi-` або OpenAI. Без ключа `auto` вимикає розпізнавання фото. Старе значення `ocr` обробляється як `auto`.
-- `GROQ_MODEL`, `OPENAI_MODEL`, `NVIDIA_MODEL`, `GROQ_API_URL`, `OPENAI_API_URL`, `NVIDIA_API_URL`, `RECOGNITION_TIMEOUT_SECONDS`: параметри сервісу розпізнавання. Для NVIDIA (build.nvidia.com) `NVIDIA_MODEL` має бути vision-моделлю.
+- Фото замін розпізнає NVIDIA. Задайте один ключ `NVIDIA_API_KEY` або використайте наявний `RECOGNITION_API_KEY` із префіксом `nvapi-`. За замовчуванням ключ вмикає розпізнавання. Значення `RECOGNITION_PROVIDER=disabled` вимикає його, а `nvidia` вимагає дійсного формату ключа під час запуску.
+- `NVIDIA_MODEL` має підтримувати вхідні зображення. `NVIDIA_API_URL`, `RECOGNITION_TIMEOUT_SECONDS` і `RECOGNITION_MAX_TOKENS` задають адресу API, таймаут і ліміт відповіді.
 - `RECOGNITION_MAX_TOKENS` і `RECOGNITION_TIMEOUT_SECONDS` без значення: 4096 токенів і 120 с для NVIDIA, 900 токенів і 45 с для інших провайдерів. Явне значення в Environment має пріоритет. У шаблоні залишено попередні моделі, автоматичної зміни моделі немає.
 - `HTTP_HOST`, `PORT`, `LOG_LEVEL`: параметри процесу. На Render не замінюйте PORT, який надає платформа.
 - `POLLING_RETRY_SECONDS`, `POLLS_WATCH_INTERVAL`, `SCHEDULE_CHECK_INTERVAL`: інтервали повтору та перевірки фонових задач.
