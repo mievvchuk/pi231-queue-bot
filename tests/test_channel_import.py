@@ -39,8 +39,8 @@ async def test_poll_persists_draft_and_does_not_repeat(conn, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('readable,absent,confidence,accepted', [(True,True,.95,True),(False,True,.95,False),(True,False,.95,False),(True,True,.6,False)])
 async def test_empty_requires_explicit_readable_table(conn, monkeypatch, readable, absent, confidence, accepted):
-    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'test-key')
-    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'openai')
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
     result = dict(date='2026-11-09', replacements=[], confidence=confidence, tableReadable=readable, noReplacements=absent)
     response = MagicMock(status=200)
     response.json = AsyncMock(return_value={'choices':[{'message':{'content':json.dumps(result)}}]})
@@ -257,8 +257,8 @@ async def test_next_date_confirmation_archives_previous_even_if_new_date_has_no_
 
 @pytest.mark.asyncio
 async def test_full_table_without_group_rows_is_no_replacements(conn, monkeypatch):
-    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'test-key')
-    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'openai')
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
     result = dict(date='2026-11-09', confidence=.95, tableReadable=True, noReplacements=True, notes=[], scheduleOverrides=[], rows=[])
     response = MagicMock(status=200)
     response.json = AsyncMock(return_value={'choices':[{'message':{'content':json.dumps(result)}}]})
@@ -365,7 +365,7 @@ async def test_provider_failure_still_retries_the_same_post(conn, monkeypatch):
     _channel_page(monkeypatch, [(844, 1)])
     channel.set_state(conn, 'channel_cursor:replacements_xpk', 842)
     monkeypatch.setattr(recognition, 'recognize_replacements_from_images',
-                        AsyncMock(side_effect=BotError('Помилка OpenRouter API (429): перевищено ліміт запитів.')))
+                        AsyncMock(side_effect=BotError('Помилка NVIDIA API (429): перевищено ліміт запитів.')))
     with pytest.raises(BotError):
         await channel.poll_once(MagicMock(send_message=AsyncMock()), conn, None)
     assert channel.get_state(conn, 'channel_cursor:replacements_xpk') == 842
@@ -392,11 +392,11 @@ async def test_big_album_is_skipped_without_ai_and_past_tables_are_not_announced
 @pytest.mark.asyncio
 async def test_content_errors_from_recognition_are_unreadable_table(conn, monkeypatch):
     from queue_bot.services.errors import UnreadableTable
-    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'openai')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
     monkeypatch.setattr(recognition, '_ask_ai', AsyncMock(return_value=dict(date='', replacements=[], confidence=.9)))
     with pytest.raises(UnreadableTable):
         await recognition.recognize_replacements_from_images([b'a'], conn=conn, allow_empty=True)
-    monkeypatch.setattr(recognition, '_ask_ai', AsyncMock(side_effect=BotError('Помилка OpenAI API (500): x.')))
+    monkeypatch.setattr(recognition, '_ask_ai', AsyncMock(side_effect=BotError('Помилка NVIDIA API (500): x.')))
     with pytest.raises(BotError) as raised:
         await recognition.recognize_replacements_from_images([b'a'], conn=conn, allow_empty=True)
     assert not isinstance(raised.value, UnreadableTable)

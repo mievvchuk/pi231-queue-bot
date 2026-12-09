@@ -96,8 +96,8 @@ async def test_recognition_rejects_invalid_photo_batches_before_api(images):
 
 @pytest.mark.asyncio
 async def test_both_images_are_read_separately_and_share_header_context(monkeypatch):
-    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'offline-test')
-    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'groq')
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
     header = {'date': '2026-10-30', 'confidence': .99, 'rows': [],
               'scheduleOverrides': [{'targetPair': 4, 'sourceDay': 'thursday', 'sourcePair': 1, 'weekType': 'denominator'}]}
     continuation = {'date': None, 'confidence': .98,

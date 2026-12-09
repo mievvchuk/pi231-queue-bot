@@ -24,8 +24,8 @@ def vision(monkeypatch, tmp_path):
     path = tmp_path / 'schedule.json'
     path.write_text(json.dumps(source), encoding='utf-8')
     monkeypatch.setattr(config, 'SCHEDULE_PATH', str(path))
-    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'offline-test')
-    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'groq')
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
     response = MagicMock(status=200)
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=response)
