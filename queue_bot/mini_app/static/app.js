@@ -473,7 +473,7 @@
     if(key==='journal'&&isAdmin()&&!new URLSearchParams(query).has('scope'))query+=(query?'&':'?')+'scope=group';
     return features.open(key,force,query);
   }
-  const presentation = {theme:'system',accent:'lime',reduced:false};
+  const presentation = {theme:'dark',accent:'blue',reduced:false};
   try {
     const stored = JSON.parse(window.localStorage?.getItem('pi231-appearance') || '{}');
     if(['light','dark','system'].includes(stored.theme)) presentation.theme=stored.theme;
@@ -497,7 +497,7 @@
     const themeButton=root.querySelector?.('.prototype-theme');
     themeButton?.setAttribute('aria-label',value==='dark'?'Увімкнути світлу тему':'Увімкнути темну тему');
     themeButton?.setAttribute('aria-pressed',String(value==='dark'));
-    const color=value==='dark'?'#11130f':'#f4f5f1';
+    const color=value==='dark'?'#0a1020':'#eef5ff';
     document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content',color);
     try {tg?.setHeaderColor?.(color);tg?.setBackgroundColor?.(color);}catch(_){}
     return value;
@@ -1134,6 +1134,8 @@
             ? el("small", { class: "id-label" }, "ID: " + row.telegram_id)
             : null,
         ),
+        design && !isAdmin() && row.wait_minutes > 0
+          ? el('span', {class: 'entry-wait', 'aria-label': 'Орієнтовне очікування '+row.wait_minutes+' хв'}, '≈ '+row.wait_minutes+' хв') : null,
         action ? icon(isAdmin() ? "admin" : "arrow") : null,
       );
       return heading ? [heading, entry] : [entry];
@@ -2048,6 +2050,7 @@
       if (S.busy) return;
       S.busy = true;
       submit.disabled = true;
+      submit.textContent = "Реєструємо…";
       error.hidden = true;
       try {
         await api("/register", { full_name: name.value.trim() });
@@ -2058,8 +2061,15 @@
       } finally {
         S.busy = false;
         submit.disabled = false;
+        submit.textContent = "Зареєструватися";
       }
     });
+    if (design) return design.accessPage(
+      el("div", {class: "access-actions"},
+        el("h2", {}, "Ти тут уперше"),
+        el("p", {}, "Вкажи прізвище та ім’я, щоб знайти твій запис у групі."),
+        form),
+    );
     return el(
       "main",
       {},
