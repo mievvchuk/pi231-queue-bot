@@ -489,12 +489,15 @@ test('signup offers numbered buttons through 100 without a position field', () =
   const find=label=>nodes().find(n=>n.attrs['aria-label']===label);
   assert.ok(!nodes().some(n=>n.tag==='input'));
   assert.equal(nodes().filter(n=>n.attrs['data-position']!==undefined).length,10);
+  assert.equal(nodes().find(n=>n.tag==='button'&&n.textContent.includes('Підтвердити запис'))?.disabled,true);
   assert.equal(find('Попередні місця').attrs.disabled,'');
   find('Наступні місця').listeners.click();
   find('Наступні місця').listeners.click();
   assert.equal(find('Місце 22, зайняте').attrs.disabled,'');
   find('Місце 21, вільне').listeners.click();
   assert.equal(find('Місце 21, вільне').attrs['aria-pressed'],'true');
+  assert.equal(nodes().find(n=>n.tag==='button'&&n.textContent.includes('Зайняти місце №21'))?.disabled,false);
+  assert.doesNotMatch(body.textContent,/Перевір деталі запису|Продовжити/);
   for(let page=2;page<9;page++)find('Наступні місця').listeners.click();
   assert.equal(find('Наступні місця').attrs.disabled,'');
   assert.ok(find('Місце 100, вільне'));

@@ -224,7 +224,7 @@ html, :root[data-theme] {
 .join-modal > .section-heading { margin-bottom: 2px; }
 .join-modal > .section-heading h2 { font-size: 19px; }
 .join-modal > .muted { margin-bottom: 4px; }
-.join-modal .wizard-progress { padding: 6px 0; }
+.join-modal .wizard-progress { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 6px 0; }
 .join-modal .wizard-panel { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 2px; }
 .join-modal .wizard-panel .section-heading { margin: 0; }
 .join-modal .wizard-panel h3 { font-size: 16px; }
@@ -251,7 +251,6 @@ html, :root[data-theme] {
 .join-modal .slot-pages span { text-align: center; }
 .join-modal .slot-pages button:disabled { opacity: .4; }
 .join-modal .slot-pages + .btn { min-height: 44px; }
-.join-modal .summary-card > div { min-height: 36px; }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   #app .make-navigation .bottom-nav, .wait-card, .access-card, .quick-subjects {
