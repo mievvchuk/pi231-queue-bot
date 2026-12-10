@@ -310,6 +310,27 @@ button:active:not(:disabled) { transform:scale(.97); }
 .queue-row-bottom { border-top: 1px solid var(--border); padding-top: 9px; font-size: 12px; }
 .queue-row-bottom > span { display: inline-flex; gap: 6px; align-items: center; margin-right: auto; }
 .queue-position { background: var(--accent); color: var(--on-accent); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
+.make-admin .queue-list { gap: 8px; }
+.make-admin .queue-row.prototype-queue-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'subject status' 'kind participants';
+  gap: 4px 8px;
+  padding: 9px 12px;
+  min-height: 64px;
+  text-align: left;
+  line-height: 1.35;
+}
+.make-admin .queue-row-top { display: contents; }
+.make-admin .queue-row-top > .badge { grid-area: status; align-self: start; justify-self: end; }
+.make-admin .queue-row-top > .muted { grid-area: kind; font-size: 12px; }
+.make-admin .queue-row-subject { grid-area: subject; gap: 2px; }
+.make-admin .queue-row-bottom {
+  grid-area: participants;
+  justify-self: end;
+  border: 0;
+  padding: 0;
+  white-space: nowrap;
+}
 .header-brand { display: grid; text-align: left; }
 .header-brand small { color: var(--muted); font-size: 11px; }
 .mobile-top .appearance-button { color: var(--text); background: var(--surface);
