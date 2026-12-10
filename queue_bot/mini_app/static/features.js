@@ -591,8 +591,7 @@ window.createPI231Features = function (H) {
               null))))))];
   }
   function groupPage(data) {
-    const path = adminPath("admin-group"),
-      fullName = input({ maxlength: 200 });
+    const path = adminPath("admin-group");
     const users = rows(data.users || data.items),
       roster = el("div", { class: "student-roster" });
     const actionButton = (label, glyph, run) => el("button", {
@@ -730,18 +729,6 @@ window.createPI231Features = function (H) {
         show(event.target.value.trim().toLocaleLowerCase("uk-UA")),
     });
     return [
-      card(
-        form(
-          [field("Додати студента без Telegram", fullName)],
-          "Додати",
-          (ctx) =>
-            send(
-              path,
-              { action: "add", full_name: fullName.value.trim() },
-              ctx,
-            ),
-        ),
-      ),
       field("Студенти групи", search),
       users.length
         ? roster
