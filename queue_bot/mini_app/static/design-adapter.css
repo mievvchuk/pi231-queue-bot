@@ -155,27 +155,35 @@ button:active:not(:disabled) { transform:scale(.97); }
 .report-charts>.card{margin:0!important;min-width:0;padding:24px!important}
 .report-tabs{display:flex!important;width:100%;max-width:480px;margin:18px 0}
 .report-tabs>button{flex:1;min-width:0!important;padding:10px!important}
-.history-subjects,.history-participants,.student-roster{display:grid;gap:18px}
+.history-subjects,.history-participants{display:grid;gap:18px}
 .history-subject{display:grid;gap:12px;margin-bottom:14px}
 .history-subject>h2{font-size:20px;margin:8px 0}
-.history-session,.history-person,.student-card{margin:0!important;padding:22px!important;min-width:0}
+.history-session,.history-person{margin:0!important;padding:22px!important;min-width:0}
 .history-session>.button-row{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap}
 .history-session>.button-row>button{flex:1;min-width:150px}
 .history-timezone{font-size:13px;color:var(--muted);margin:10px 0 20px}
-.history-person-summary,.student-flags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.history-person-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
 .history-attempts{margin-top:16px;border-top:1px solid var(--border);padding-top:12px}
 .history-attempts summary{cursor:pointer;font-size:14px;padding:8px 0}
 .history-attempt{display:grid;gap:6px;padding:14px 0;border-bottom:1px solid var(--border)}
-.student-identity{display:flex;align-items:flex-start;gap:14px;min-width:0}
-.student-avatar{position:relative;flex:0 0 52px;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--text);overflow:hidden;font-weight:600}
+.student-roster{display:grid;gap:8px}
+.student-roster .student-card{
+  display:flex;flex-flow:row wrap;align-items:center;gap:4px 8px;min-width:0;
+  margin:0;padding:10px 12px;border-radius:16px;
+}
+.student-identity{display:flex;align-items:flex-start;flex:1 1 168px;gap:10px;min-width:0}
+.student-avatar{position:relative;flex:0 0 36px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--text);overflow:hidden;font-size:13px;font-weight:600}
 .student-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.student-copy{display:grid;gap:5px;min-width:0;flex:1}
-.student-copy h3{margin:0!important;font-size:17px!important;overflow-wrap:anywhere}
-.student-username{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
-.student-copy small{font-size:12px}
-.student-flags{margin:4px 0 0}
-.student-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--border)}
-.student-actions>button{flex:1;min-width:130px}
+.student-copy{display:grid;gap:2px;min-width:0;flex:1;line-height:1.35;overflow-wrap:anywhere}
+.content .student-copy h3{margin:0;font-size:15px;font-weight:750}
+.student-username,.student-copy > .muted{font-size:12px;color:var(--muted)}
+.student-flags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:2px}
+.student-flags .badge{padding:3px 7px}
+.student-actions{display:flex;gap:8px;margin-inline-start:auto}
+.student-actions .icon-button{
+  width:44px;height:44px;padding:0;border:1px solid var(--border);color:var(--text);font-size:16px;
+}
+.student-actions .student-delete{color:var(--danger)}
 @media(min-width:700px){.report-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.report-charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:1200px){.report-stats{grid-template-columns:repeat(5,minmax(0,1fr))}}
 
