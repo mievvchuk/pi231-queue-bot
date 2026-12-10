@@ -167,6 +167,17 @@ html, :root[data-theme] {
   letter-spacing: -.035em;
   overflow-wrap: anywhere;
 }
+.make-detail .queue-join-action { flex: 1; min-height: 44px; }
+.make-detail .wait-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+}
+.make-detail .wait-card > :is(h2, small, p:not(.wait-ahead)) { grid-column: 1 / -1; }
+.make-detail .wait-value { font-size: clamp(17px, 4vw, 24px); }
+.make-detail .wait-ahead { font-size: 12px; }
 .entry-wait { color: var(--accent-strong); font-size: 12px; font-weight: 750; white-space: nowrap; }
 .content .quick-join-card h3 { font-size: 18px; font-weight: 800; }
 .quick-join-actions { display: flex; flex-wrap: wrap; gap: 8px; }

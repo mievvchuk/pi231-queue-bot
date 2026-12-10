@@ -1,7 +1,7 @@
 "use strict";
 /* Native-DOM adaptation of the user's Figma Make source. Domain actions stay in app.js/features.js. */
 window.createPI231Design = function (H) {
-  const {S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue, labForm,
+  const {S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue,
     avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast} = H;
   const glyph = name => el('i', {class:'bi bi-'+name, 'aria-hidden':'true'});
   const button = (text, action, variant='primary', name) => btn([name ? glyph(name) : null,text],action,'btn btn-'+variant);
@@ -82,7 +82,7 @@ window.createPI231Design = function (H) {
     return card('wait-card',
       el('h2',{},glyph('clock-history'),estimate.live?'Орієнтовне очікування':'Оцінка за планом черги'),
       el('strong',{class:'wait-value'},duration),
-      estimate.people_ahead?el('p',{},'Попереду: '+estimate.people_ahead):null,
+      estimate.people_ahead?el('p',{class:'wait-ahead'},'Попереду: '+estimate.people_ahead):null,
       minutes==null?small('Не всі учасники вказали час здачі.'):minutes>0
         ?small(estimate.live?'Сума запланованого часу учасників попереду.':'Сума запланованого часу. Виклик ще не почався.'):null);
   }
@@ -334,13 +334,14 @@ window.createPI231Design = function (H) {
   function queuePage(q,own,entries,controls,dock,otherActions){
     const chips=own?.labs?.map(n=>badge('Лаб. №'+n,'accent'))||[];
     const ownStatus=q.lesson ? (q.lesson.states[String(own?.id)] || 'Місце збережене') : 'Позиція в загальній черзі';
-    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',H.goBack,'secondary','arrow-left')),
-      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('teacher-card',el('span',{class:'subject-icon large'},glyph(subjectIcon(q.subject))),el('div',{},el('h3',{},q.teacher),el('p',{},consultation(q)?'Консультація':q.title||'Лабораторні роботи'),q.pair_plan ? small(pairPlanText(q)) : null),q.status==='archived'?badge('Архівна черга','neutral'):null),
+    const main=el('div',{class:'detail-main'},card('teacher-card',el('span',{class:'subject-icon large'},glyph(subjectIcon(q.subject))),el('div',{},el('h3',{},q.teacher),el('p',{},consultation(q)?'Консультація':q.title||'Лабораторні роботи'),q.pair_plan ? small(pairPlanText(q)) : null),q.status==='archived'?badge('Архівна черга','neutral'):null),
+        !own && dock.children.length ? dock : null,
         isAdmin()?null:waitCard(q),
         own?card('your-place',el('div',{},el('p',{class:'eyebrow'},q.lesson?'Твоє збережене місце':'Твоє місце'),el('div',{class:'big-place'},'№'+own.position),el('p',{},ownStatus),q.lesson?.people_ahead!=null ? small('Людей попереду: '+q.lesson.people_ahead) : null),el('div',{class:'lab-chips'},chips,el('span',{},own.planned_minutes?own.planned_minutes+' хв':consultation(q)?'Консультація':'')),el('div',{class:'action-row'},dock)):null,
         controls,
-        el('div',{class:'section-heading'},el('h2',{},'Учасники'),small(q.count)),q.lesson?small('Номери — збережені місця. Порядок виклику — зверху вниз серед присутніх.'):null,el('section',{class:'card entry-list'},entries.length?entries:el('div',{class:'empty-state'},glyph('people'),el('h3',{},'Ти можеш бути першим')))),
-      el('aside',{class:'detail-side'},own ? otherActions : q.status === 'open' && !isAdmin() ? button('Переглянути місця', () => labForm(q), 'primary', 'grid-3x3-gap') : null)));
+        el('div',{class:'section-heading'},el('h2',{},'Учасники'),small(q.count)),q.lesson?small('Номери — збережені місця. Порядок виклику — зверху вниз серед присутніх.'):null,el('section',{class:'card entry-list'},entries.length?entries:el('div',{class:'empty-state'},glyph('people'),el('h3',{},'Ти можеш бути першим'))));
+    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',H.goBack,'secondary','arrow-left')),
+      own?el('div',{class:'detail-grid'},main,el('aside',{class:'detail-side'},otherActions)):main);
   }
   function accessPage(...content){
     return el('main',{class:'app-access'},
@@ -374,7 +375,7 @@ window.createPI231Design = function (H) {
   function helpPage(){
     const answers=[['Як змінити місце в черзі?','Відкрий деталі черги й натисни на іншого учасника, щоб запропонувати обмін. На відповідь є 10 хвилин. Побажання вище або нижче також доступні в деталях.'],['Що робити, якщо місце зайняли?','Сітка оновиться й запропонує іншу вільну комірку. Обрані лабораторні та час залишаться збереженими у відкритому вікні.'],['Як встановити застосунок?','Відкрий вебверсію у Safari або Chrome та скористайся пунктом «Додати на головний екран» чи «Встановити застосунок».'],['Чому не надходять сповіщення?','Сповіщення надходять у чат із ботом у Telegram. Перевір, що ти запускав бота, не заблокував його та дозволив сповіщення в Telegram.']];
     return el('main',{class:'page make-help'},heading('Підтримка','Допомога й звернення',button('Нове звернення',()=>openFeature('bugs'),'primary','plus-lg')),
-      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('guide-card',el('span',{class:'icon-bubble'},glyph('play-circle')),el('div',{},el('h2',{},'Як працюють черги?'),el('p',{},'Коротка інструкція: від вибору лабораторних до завершення здачі.')),button('Переглянути',()=>{const panel=sheet('Як працюють черги?','');panel.append(el('p',{class:'notice'},'Відкрий «Черги», обери предмет і натисни «Переглянути місця». Познач лабораторні, час та вільну комірку. Перевір деталі й підтвердь запис. Після здачі натисни «Здав». Якщо робіт кілька — познач фактично здані; поки продовжуєш підхід, місце зберігається. Після «Завершити підхід» решта робіт переходить у кінець черги.'));},'secondary')),
+      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('guide-card',el('span',{class:'icon-bubble'},glyph('play-circle')),el('div',{},el('h2',{},'Як працюють черги?'),el('p',{},'Коротка інструкція: від вибору лабораторних до завершення здачі.')),button('Переглянути',()=>{const panel=sheet('Як працюють черги?','');panel.append(el('p',{class:'notice'},'Відкрий «Черги», обери предмет і натисни «Стати в чергу». Познач лабораторні, час та вільну комірку. Перевір деталі й підтвердь запис. Після здачі натисни «Здав». Якщо робіт кілька — познач фактично здані; поки продовжуєш підхід, місце зберігається. Після «Завершити підхід» решта робіт переходить у кінець черги.'));},'secondary')),
         videoGuides(),el('div',{class:'section-heading'},el('h2',{},'Поширені питання')),card('faq',answers.map(([question,answer],i)=>{const content=el('p',{hidden:i!==0},answer);const control=el('button',{type:'button','aria-expanded':String(i===0),onclick:()=>{content.hidden=!content.hidden;control.setAttribute('aria-expanded',String(!content.hidden));}},el('strong',{},question),glyph('chevron-down'));return el('div',{class:'faq-item'},control,content);}))),
       el('aside',{class:'detail-side'},card('',el('h3',{},'Твої звернення'),el('p',{class:'muted'},'Історія повідомлень та відповіді адміністратора.'),button('Переглянути',()=>openFeature('bugs'),'secondary','chat-left-text')),card('',el('h3',{},'Зв’язатися з нами'),el('p',{class:'muted'},'Опиши проблему й додай скриншот, якщо він допоможе.'),button('Нове звернення',()=>openFeature('bugs'),'primary','plus-lg')))));
   }

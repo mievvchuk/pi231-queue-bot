@@ -461,6 +461,24 @@ test('home shows real upcoming class and personal positions without invented wai
   for(const text of ['НАЙБЛИЖЧА ПАРА','11:50–13:10','231','ТВІЙ ЗАПИС','8','Інші записи','#15','≈ 30 хв']) assert.ok(page.textContent.includes(text),text);
   assert.ok(!page.textContent.includes('очікування'));
 });
+for (const design of [false, true]) test('queue detail offers eligible students one join action before participants, design='+design, () => {
+  const {app}=setup(design);
+  const q={id:1,subject:'Предмет',teacher:'Викладач',status:'open',count:1,labs:[],entries:[{id:2,name:'Інший студент',position:1}],wait:{minutes:null,people_ahead:1,live:false}};
+  app.S.queue=q;
+  const label='Стати в чергу';
+  const page=app.queuePage();
+  const text=page.textContent;
+  assert.equal(allNodes(page).filter(n=>n.tag==='button'&&n.textContent.includes(label)).length,1);
+  assert.ok(text.indexOf(label)<text.indexOf('Учасники'));
+  if(design) assert.match(text,/Час невідомий.*Попереду: 1/);
+  q.status='closed';
+  assert.doesNotMatch(app.queuePage().textContent,/Стати в чергу/);
+  q.status='open';
+  app.S.mode='admin';
+  app.S.data.me.is_admin=true;
+  assert.doesNotMatch(app.queuePage().textContent,/Стати в чергу/);
+});
+
 test('queue detail puts participants before tools and preserves completion and retry actions', () => {
   const {app}=setup();
   app.S.queue={id:1,subject:'Машинне навчання',teacher:'Викладач',status:'open',count:1,labs:[{number:4}],entries:[{id:1,name:'Тест Студент',position:8,is_me:true,labs:[4],planned_minutes:30}]};

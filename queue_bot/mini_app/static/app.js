@@ -958,9 +958,9 @@
           "text-button danger",
         ),
       );
-    } else if (q.status === "open")
-      dock.append(btn([icon('plus'),"Стати в чергу"], () => labForm(q), "button primary"));
-    else
+    } else if (q.status === "open") {
+      if (!isAdmin()) dock.append(btn([icon('plus'),"Стати в чергу"], () => labForm(q), "button primary queue-join-action"));
+    } else
       controls.append(
         el(
           "p",
@@ -1130,6 +1130,7 @@
             ),
           )
         : null,
+      !own && dock.children.length ? dock : null,
       el(
         "div",
         { class: "section-heading" },
@@ -1146,7 +1147,7 @@
         : null,
       controls,
       own ? el('div',{class:'queue-secondary-actions'},extra) : null,
-      dock,
+      own ? dock : null,
       own && !isAdmin() && q.count > 1
         ? el(
             "p",
@@ -2187,7 +2188,7 @@
     pairPlanText,
   });
   design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
-    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance,
+    avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance,
     mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
   async function openInitialFeature() {
