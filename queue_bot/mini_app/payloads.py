@@ -23,6 +23,24 @@ def entry_view(row, uid, admin=False):
     return item
 
 
+def wait_forecasts(rows, lesson, own):
+    """Sum planned times in call order, withholding time when any plan is missing."""
+    entries = {row['id']: row for row in rows if row['user_id'] is not None}
+    if lesson:
+        if lesson['collecting']:
+            return None, {}
+        order = [entry_id for entry_id in lesson['ready_ids'] if entry_id in entries]
+    else:
+        order = list(entries)
+    minutes, forecasts = 0, {}
+    for rank, entry_id in enumerate(order):
+        forecasts[entry_id] = dict(people_ahead=rank, minutes=minutes, live=lesson is not None)
+        planned = entries[entry_id]['planned_minutes']
+        minutes = minutes + planned if minutes is not None and planned is not None else None
+    viewer = forecasts.get(own['id']) if own else dict(people_ahead=len(order), minutes=minutes, live=lesson is not None)
+    return viewer, forecasts
+
+
 def queue_view(conn, subjects, session, uid, *, detail=False, admin=False, pair_plans=None):
     rows = queues.get_entries(conn, session['id'])
     subject, teacher = names(subjects, session)
@@ -41,10 +59,13 @@ def queue_view(conn, subjects, session, uid, *, detail=False, admin=False, pair_
         pair_plans = schedule.read_queue_pair_plans(conn)
     result['pair_plan'] = schedule.queue_pair_plan(session, subject, pair_plans)
     own = next((r for r in rows if r['telegram_id'] == uid), None)
+    result['wait'], forecasts = wait_forecasts(rows, lesson, own) if session['status'] != 'archived' else (None, {})
     result['my_labs'] = lab_catalog.read_numbers(own['selected_labs']) if own else None
     result['my_planned_minutes'] = own['planned_minutes'] if own else None
     if detail:
         result['entries'] = [entry_view(row, uid, admin) for row in attendance.display_entries(rows, lesson)]
+        for entry in result['entries']:
+            entry['wait_minutes'] = forecasts.get(entry['id'], {}).get('minutes')
         result['labs'] = list(lab_catalog.labs_for_session(session, conn=conn))
         result['can_pick_position'] = session['status'] != 'archived'
         by_position = {row['position']: row for row in rows}

@@ -1,0 +1,210 @@
+/* Liquid glass surfaces adapted from the supplied Campus Lab Line prototype. */
+:root[data-theme] {
+  --app-shell: #eef5ff;
+  --app-tint-a: #c5dfff;
+  --app-tint-b: #e4d3fd;
+  --app-tint-c: #cceff0;
+  --bg: var(--app-shell);
+  --text: #18273f;
+  --muted: #4b5e78;
+  --surface: rgb(255 255 255 / .66);
+  --surface-solid: #f7faff;
+  --surface-2: #e7effa;
+  --border: #bac9df;
+  --border-strong: #8299b9;
+  --spotlight: var(--surface);
+  --on-spotlight: var(--text);
+  --spotlight-muted: var(--muted);
+  --glass-base: rgb(247 250 255 / .84);
+  --glass-highlight: rgb(255 255 255 / .55);
+  --glass-shadow: 0 16px 38px rgb(27 54 94 / .14);
+  --glass-overlay: rgb(14 25 46 / .48);
+  --on-danger: #fff;
+}
+:root[data-theme="dark"] {
+  --app-shell: #0a1020;
+  --app-tint-a: #0c3d78;
+  --app-tint-b: #4a2168;
+  --app-tint-c: #074448;
+  --text: #f0f5ff;
+  --muted: #b3c2da;
+  --surface: rgb(15 26 49 / .75);
+  --surface-solid: #141e35;
+  --surface-2: #202d48;
+  --border: #394a67;
+  --border-strong: #677c9d;
+  --danger: #ffaaa7;
+  --danger-soft: #442737;
+  --warning: #ffd188;
+  --warning-soft: #3d3030;
+  --glass-base: rgb(17 27 51 / .87);
+  --glass-highlight: rgb(195 219 255 / .10);
+  --glass-shadow: 0 16px 38px rgb(0 0 0 / .28);
+  --glass-overlay: rgb(3 7 19 / .63);
+  --on-danger: #391523;
+}
+:root[data-accent="blue"] {
+  --accent: #63adff;
+  --on-accent: #071f3a;
+  --accent-strong: #194e8b;
+  --accent-soft: #dcecff;
+}
+:root[data-theme="dark"][data-accent="blue"] {
+  --accent-strong: #a6d4ff;
+  --accent-soft: #233e61;
+}
+
+html, :root[data-theme] {
+  background:
+    radial-gradient(ellipse at 6% 6%, var(--app-tint-a) 0%, transparent 43%),
+    radial-gradient(ellipse at 98% 39%, var(--app-tint-b) 0%, transparent 39%),
+    radial-gradient(ellipse at 35% 98%, var(--app-tint-c) 0%, transparent 43%),
+    var(--app-shell);
+  background-attachment: fixed;
+  scroll-padding-bottom: calc(92px + var(--app-safe-bottom));
+}
+.home-lesson::after { display: none; }
+.home-class { border-bottom-color: var(--border); }
+#app > .mobile-top, #app > .mobile-top.admin-top { background: transparent; color: var(--text); }
+.mobile-top .brand-mini, .admin-top .header-brand small { color: var(--text); }
+.content .card, .content .lesson-card, .content .queue-row {
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+#app .sidebar {
+  background: var(--glass-base);
+  box-shadow: inset -1px 0 0 var(--glass-highlight);
+}
+.content .journal-tabs button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.button.danger { color: var(--on-danger); }
+.btn-primary:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+:root[data-theme] .btn:focus-visible, :root[data-theme] .sheet :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+#app .make-navigation .bottom-nav {
+  inset: auto auto calc(10px + var(--app-safe-bottom)) 50%;
+  transform: translateX(-50%);
+  width: min(620px, calc(100% - 20px - var(--app-safe-left) - var(--app-safe-right)));
+  margin-left: calc((var(--app-safe-left) - var(--app-safe-right)) / 2);
+  max-width: none;
+  min-height: 62px;
+  padding: 5px;
+  gap: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 30px;
+  background: var(--glass-base);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+#app .make-navigation .bottom-nav button {
+  border-radius: 24px;
+  min-height: 50px;
+}
+#app .make-navigation .bottom-nav button.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+#app .make-navigation .bottom-nav button.active::before { display: none; }
+
+.quick-queue, .quick-queue-detail { display: grid; gap: 14px; min-width: 0; }
+.quick-queue .page-header { align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.quick-subjects {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface);
+}
+.quick-subjects button {
+  display: grid;
+  place-content: center;
+  flex: 1 0 auto;
+  max-width: min(250px, 85%);
+  min-height: 44px;
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.quick-subjects button small { color: inherit; font-weight: 500; }
+.quick-subjects button.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.wait-card, .quick-join-card, .access-card {
+  display: grid;
+  gap: 10px;
+  padding: clamp(16px, 4vw, 24px);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+}
+.wait-card {
+  background: linear-gradient(135deg, var(--surface), var(--glass-highlight));
+}
+.content .wait-card h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 750;
+}
+.wait-card small, .wait-card p, .quick-join-card p { color: var(--muted); }
+.wait-value {
+  display: block;
+  font-size: clamp(26px, 5vw, 43px);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+.entry-wait { color: var(--accent-strong); font-size: 12px; font-weight: 750; white-space: nowrap; }
+.content .quick-join-card h3 { font-size: 18px; font-weight: 800; }
+.quick-join-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.quick-join-actions .btn { flex: 1 1 155px; min-height: 46px; }
+
+#app > .app-access {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: none;
+  min-height: 100svh;
+  margin: 0;
+  padding: calc(16px + var(--app-safe-top)) calc(16px + var(--app-safe-right))
+    calc(16px + var(--app-safe-bottom)) calc(16px + var(--app-safe-left));
+}
+#app > .mobile-top:has(+ .app-access) { display: none; }
+.app-access .access-card { width: min(100%, 460px); }
+.access-card h1 { margin: 0; font-size: clamp(26px, 6vw, 36px); font-weight: 800; }
+.access-card h2 { margin: 0; font-size: 16px; }
+.access-card p, .access-card small { color: var(--muted); }
+.app-access .access-actions {
+  display: grid;
+  gap: 12px;
+  margin: 10px 0 0;
+  padding: 0;
+  width: 100%;
+  color: var(--text);
+}
+.access-actions .field input { min-height: 46px; font-size: 16px; }
+.access-actions :is(.btn,.button) { min-height: 46px; width: 100%; }
+.access-actions > small { text-align: center; }
+.sheet-overlay { background: var(--glass-overlay); }
+.sheet { background: var(--surface-solid); }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  #app .make-navigation .bottom-nav, .wait-card, .access-card, .quick-subjects {
+    background: var(--surface-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

@@ -366,6 +366,34 @@ async def test_home_cards_show_only_current_users_remaining_labs(client, conn):
     assert card['my_labs'] is None and card['my_planned_minutes'] is None
 
 
+@pytest.mark.asyncio
+async def test_queue_wait_is_consistent_in_cards_and_details(client, conn):
+    sid = queues.create_session(conn, 100, 1, 1)
+    queues.join_queue(conn, 1, sid, lab_numbers=[1], planned_minutes=20)
+    queues.join_queue(conn, 2, sid, lab_numbers=[2], planned_minutes=15)
+    expected = {'people_ahead': 1, 'minutes': 20, 'live': False}
+    cards = await (await client.get('/api/miniapp/bootstrap', headers=headers(2))).json()
+    detail = await (await client.get(f'/api/miniapp/queues/{sid}', headers=headers(2))).json()
+    assert next(q for q in cards['queues'] if q['id'] == sid)['wait'] == detail['wait'] == expected
+    assert [row['wait_minutes'] for row in detail['entries']] == [0, 20]
+    assert (await client.get('/app/lovable.css')).status == 200
+
+
+def test_live_forecast_uses_call_order_and_withholds_unknown_minutes():
+    from queue_bot.mini_app.payloads import wait_forecasts
+
+    first = {'id': 1, 'user_id': 1, 'planned_minutes': 20}
+    unknown = {'id': 2, 'user_id': 2, 'planned_minutes': None}
+    deferred = {'id': 3, 'user_id': 3, 'planned_minutes': 30}
+    rows = [first, unknown, deferred, {'id': 4, 'user_id': None, 'planned_minutes': 95}]
+    lesson = {'collecting': False, 'ready_ids': [2, 1]}
+    wait, positions = wait_forecasts(rows, lesson, first)
+    assert wait == {'people_ahead': 1, 'minutes': None, 'live': True}
+    assert positions[2]['minutes'] == 0 and 3 not in positions and 4 not in positions
+    assert wait_forecasts(rows, lesson, deferred)[0] is None
+    assert wait_forecasts(rows, {**lesson, 'collecting': True}, first) == (None, {})
+
+
 
 @pytest.mark.asyncio
 async def test_schedule_exposes_confirmed_empty_result_only_on_its_date(client, conn):
