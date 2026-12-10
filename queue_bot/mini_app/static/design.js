@@ -417,8 +417,6 @@ window.createPI231Design = function (H) {
     page.classList.add('content');
     if(!page.classList.contains('page'))page.classList.add('legacy-page');
     if(S.feature)page.dataset.feature=S.feature;
-    const title=page.querySelector('.page-title'),date=page.querySelector('.date-control');
-    if(title && date && !page.classList.contains('schedule-screen')){const copy=el('div',{},...title.childNodes);title.className='page-header';title.append(copy,date);}
     return page;
   }
   function helpPage(){
@@ -468,24 +466,25 @@ window.createPI231Design = function (H) {
       if(!seconds)node.closest('.swap-card')?.querySelectorAll('button').forEach(button=>button.disabled=true);
     });
   }
-  function lessonCard(slot){
+  function lessonCard(slot,date){
     const lessons=slot.lessons||[];
     const cancelled=lessons.length && lessons.every(item=>cancelledLesson(item.subject));
     const upcoming=S.data?.next_lesson;
-    const active=upcoming?.ongoing && S.scheduleDate===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
-    const state=cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
-    return el('div',{class:'lesson-row '+(!lessons.length?'lesson-empty':state)},
-      el('div',{class:'lesson-time'},el('strong',{},slot.number),el('span',{},slot.startTime+'–'+slot.endTime)),
-      card('lesson-card',el('div',{},lessons.length?lessons.map(l=>{
+    const active=upcoming?.ongoing && date===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
+    const state=!lessons.length?' lesson-empty':cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
+    return el('article',{class:'lesson-row'+state},
+      el('div',{class:'lesson-time'},el('strong',{},slot.number),
+        slot.startTime&&slot.endTime?el('span',{},slot.startTime+'–'+slot.endTime):null),
+      el('div',{class:'lesson-card'},lessons.length?lessons.map(l=>{
         const cancelled=cancelledLesson(l.subject);
         const details=l.teachers_raw?.length
           ? l.teachers_raw.map(t=>t.name+(t.room?' · ауд. '+t.room:'')).join(' / ')
           : [l.teacher,l.room&&'ауд. '+l.room].filter(Boolean).join(' · ');
-        return el('div',{class:'real-lesson'},el('h3',{},l.subject),!cancelled&&details?el('p',{},details):null,
-          l.note?el('p',{class:'lesson-note'},l.note):null,
+        return el('div',{class:'real-lesson'},el('div',{class:'lesson-title'},el('h3',{},l.subject),
           cancelled?badge('Скасовано','danger'):l.is_replacement?badge('Заміна','warning'):null,
-          active&&!cancelled?badge('Триває','success'):null);
-      }):[el('h3',{},'Заняття немає'),el('p',{},'Вільний час')])));
+          active&&!cancelled?badge('Триває','success'):null),
+          !cancelled&&details?el('p',{},details):null,l.note?el('p',{class:'lesson-note'},l.note):null);
+      }):el('p',{},'Заняття немає')));
   }
   return {navigation,topbar,homePage,queuesPage,profilePage,adminPage,queuePage,loginPage,accessPage,lessonCard,appearance,decorate,glyph,heading,card,badge,button,joinWizard,helpPage,swapsPage,tick};
 };

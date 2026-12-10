@@ -1419,8 +1419,8 @@
       }
     }
   }
-  function lessonCard(slot) {
-    if(design) return design.lessonCard(slot);
+  function lessonCard(slot, date) {
+    if(design) return design.lessonCard(slot, date);
     const lessons = slot.lessons || [slot];
     return el(
       "article",
@@ -1472,11 +1472,19 @@
   }
   function dayTimeline(day) {
     // Slots come from the server's bell schedule; actual lessons stay separate.
-    return el(
+    const slots = day.slots || day.lessons;
+    return slots.length ? el(
       "div",
       { class: "timeline" },
-      (day.slots || day.lessons).map(lessonCard),
-    );
+      slots.map(slot => lessonCard(slot, day.date)),
+    ) : el("p", { class: "notice" }, "Занять немає.");
+  }
+  function scheduleDateLabel(date) {
+    return new Date(date + "T12:00:00Z").toLocaleDateString("uk-UA", {
+      day: "numeric",
+      month: "long",
+      timeZone: "Europe/Kyiv",
+    });
   }
   function weekView() {
     return el(
@@ -1486,14 +1494,7 @@
         el(
           "section",
           {},
-          sectionTitle(
-            day.day,
-            new Date(day.date + "T12:00:00Z").toLocaleDateString("uk-UA", {
-              day: "numeric",
-              month: "long",
-              timeZone: "Europe/Kyiv",
-            }),
-          ),
+          sectionTitle(day.day, scheduleDateLabel(day.date)),
           day.source_day
             ? el(
                 "p",
@@ -1504,9 +1505,6 @@
               )
             : null,
           day.replacement_status ? el("p", { class: "notice" }, day.replacement_status) : null,
-          !day.lessons.length
-            ? el("p", { class: "notice" }, "Занять немає.")
-            : null,
           dayTimeline(day),
         ),
       ),
@@ -1534,39 +1532,13 @@
       "div",
       { class: "schedule-state", role: "alert" },
       empty("Не вдалося завантажити розклад", S.scheduleError),
-      btn("Спробувати знову", () => loadSchedule(), "button primary"),
+      btn("Спробувати знову", refreshSchedule, "button primary"),
     );
   }
   function tomorrow() {
-    return shiftDate(S.data.today, 1);
-  }
-  function shiftDate(value, days) {
-    const date = new Date(value + "T12:00:00Z");
-    date.setUTCDate(date.getUTCDate() + days);
+    const date = new Date(S.data.today + "T12:00:00Z");
+    date.setUTCDate(date.getUTCDate() + 1);
     return date.toISOString().slice(0, 10);
-  }
-  function scheduleDates(input) {
-    const value = S.scheduleDate || S.data.today;
-    const weekday = new Date(value + "T12:00:00Z").getUTCDay();
-    const monday = shiftDate(value, -((weekday + 6) % 7));
-    const week = S.scheduleView === "week";
-    const jump = offset => week ? loadWeek(shiftDate(value, offset * 7)) : loadSchedule(shiftDate(value, offset));
-    return el("div", { class: "schedule-dates" },
-      el("div", { class: "schedule-date-row" },
-        el("button", { type: "button", class: "icon-button", "aria-label": week ? "Попередній тиждень" : "Попередній день", onclick: () => jump(-1) }, icon("back")),
-        el("label", { class: "date-control" }, icon("schedule"), input),
-        el("button", { type: "button", class: "icon-button schedule-next", "aria-label": week ? "Наступний тиждень" : "Наступний день", onclick: () => jump(1) }, icon("back")),
-      ),
-      el("div", { class: "schedule-week-strip", role: "group", "aria-label": "Дні тижня" },
-        ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"].map((label, index) => {
-          const date = shiftDate(monday, index);
-          const pressed = !week && date === value;
-          const dayName = new Date(date + "T12:00:00Z").toLocaleDateString("uk-UA", {weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Kyiv"});
-          return el("button", {type:"button", class:pressed?"active":"", "aria-pressed":String(pressed),
-            "aria-label":dayName, onclick:()=>loadSchedule(date)}, small(label), el("strong",{},Number(date.slice(-2))));
-        }),
-      ),
-    );
   }
   function schedulePage() {
     const data =
@@ -1575,13 +1547,7 @@
         !S.scheduleLoading &&
         !S.scheduleError
           ? S.schedule
-          : null,
-      input = el("input", {
-        type: "date",
-        value: S.scheduleDate || S.data.today,
-        onchange: (event) => loadSchedule(event.target.value),
-        "aria-label": "Дата розкладу",
-      });
+          : null;
     const segmentChoices = [
       {
         label: "Сьогодні",
@@ -1615,7 +1581,7 @@
     });
     return el(
       "main",
-      design ? {class:"schedule-screen"} : {},
+      {class:"schedule-screen"},
       el(
         "div",
         { class: "page-title" },
@@ -1623,7 +1589,6 @@
         el("h1", {}, "Розклад"),
       ),
       segmentContainer,
-      design ? scheduleDates(input) : el("label", {class:"date-control"}, icon("schedule"), input),
       data?.source_day
         ? el(
             "p",
@@ -1636,8 +1601,8 @@
       data
         ? el(
             "div",
-            { class: "section-heading" },
-            el("h2", {}, data.day),
+            { class: "section-heading schedule-day" },
+            el("div", {}, el("h2", {}, data.day), small(scheduleDateLabel(data.date))),
             badge(data.week_type === "denominator" ? "Знаменник" : "Чисельник"),
           )
         : null,
@@ -1648,12 +1613,9 @@
           : data
             ? [
                 data.replacement_status ? el("p", { class: "notice" }, data.replacement_status) : null,
-                !data.lessons.length
-                  ? el("p", { class: "notice" }, "На обрану дату занять немає.")
-                  : null,
                 dayTimeline(data),
               ]
-            : empty("Сьогодні можна видихнути", "На обрану дату занять немає."),
+            : el("p", { class: "notice" }, "Занять немає."),
     );
   }
   function inbox() {

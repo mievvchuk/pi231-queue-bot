@@ -10,7 +10,7 @@ class Element {
     this.tag = tag;
     this.children = [];
     this.attrs = {};
-    this.classList = { add() {}, remove() {}, toggle() {} };
+    this.classList = { add() {}, remove() {}, toggle() {}, contains: name => String(this.className || '').split(' ').includes(name) };
     this.style = { setProperty() {} };
   }
   append(...items) {
@@ -170,7 +170,7 @@ test("successful retry leaves the fatal screen after access is restored", async 
   assert.equal(app.S.fatal, null);
 });
 
-test("transient schedule failure preserves date controls and navigation", async () => {
+test("transient schedule failure preserves period buttons and navigation", async () => {
   const { app, context, root } = setup();
   context.fetch = async () => result({ error: "Тимчасова помилка" }, 500);
   await app.loadSchedule("2026-10-31");
@@ -178,7 +178,17 @@ test("transient schedule failure preserves date controls and navigation", async 
   assert.ok(!app.S.fatal);
   for (const text of ["Сьогодні", "Завтра", "Профіль", "Спробувати знову"])
     assert.ok(root.textContent.includes(text));
-  assert.ok(!root.textContent.includes("На обрану дату занять немає."));
+  assert.ok(!root.textContent.includes("Занять немає."));
+});
+
+for (const design of [false, true]) test('schedule shows three periods without manual date controls, design='+design, async () => {
+  const {app,context,root}=setup(design);
+  context.fetch=async()=>result(schedule('2026-10-30'));
+  await app.loadSchedule('2026-10-30');
+  assert.ok(!allNodes(root).some(node=>node.attrs.type==='date'||node.attrs['aria-label']==='Дні тижня'));
+  assert.ok(!allNodes(root).some(node=>node.attrs['aria-label']==='Наступний день'));
+  const periods=allNodes(root).find(node=>node.className==='segments');
+  assert.deepEqual(allNodes(periods).filter(node=>node.tag==='button').map(node=>node.textContent),['Сьогодні','Завтра','Тиждень']);
 });
 
 test("latest selected date wins and the initial request shows loading", async () => {
@@ -266,6 +276,29 @@ test("week schedule uses seven real dates and five timed slots per loaded day", 
     35,
   );
   assert.equal(root.textContent.split("14:50–16:10").length - 1, 7);
+});
+
+test('retrying a failed weekly schedule keeps the week view', async () => {
+  const {app,context,root}=setup();
+  context.fetch=async()=>result({error:'Тимчасова помилка'},500);
+  await app.loadWeek('2026-10-30');
+  const retry=allNodes(root).find(node=>node.tag==='button'&&node.textContent==='Спробувати знову');
+  context.fetch=async url=>result(schedule(new URL(url,'https://offline.test').searchParams.get('date')));
+  await retry.listeners.click();
+  assert.equal(app.S.scheduleView,'week');
+  assert.equal(app.S.weekSchedule.length,7);
+});
+
+test('compact schedule shows subgroup details and marks an active lesson only on its own date', () => {
+  const {app}=setup(true);
+  app.S.data.next_lesson={date:'2026-10-30',number:2,ongoing:true};
+  const slot={number:2,startTime:'10:00',endTime:'11:20',lessons:[
+    {subject:'Мережі',teachers_raw:[{name:'Викладач 1',room:'A1'},{name:'Викладач 2',room:'A2'}],is_replacement:true},
+    {subject:'Скасовано',note:'Підгрупа 2'},
+  ]};
+  const today=app.design.lessonCard(slot,'2026-10-30').textContent;
+  for(const text of ['10:00–11:20','Мережі','ауд. A1','ауд. A2','Заміна','Скасовано','Підгрупа 2','Триває'])assert.ok(today.includes(text),text);
+  assert.doesNotMatch(app.design.lessonCard(slot,'2026-10-29').textContent,/Триває/);
 });
 
 test("day timetable renders five numbered timed slots without inventing lessons", async () => {
