@@ -251,6 +251,29 @@ html, :root[data-theme] {
 .join-modal .slot-pages span { text-align: center; }
 .join-modal .slot-pages button:disabled { opacity: .4; }
 .join-modal .slot-pages + .btn { min-height: 44px; }
+.sheet.grade-dialog {
+  width: min(100%, 420px);
+  margin-inline: auto;
+  padding: 12px 14px calc(12px + var(--app-safe-bottom));
+}
+.grade-dialog > .section-heading { margin-bottom: 4px; }
+.grade-dialog > .muted { margin-bottom: 12px; }
+.grade-dialog .feature-form { gap: 9px; }
+.grade-dialog .field input { min-height: 44px; padding: 7px 9px; font-size: 16px; }
+.grade-dialog .grade-shortcuts, .grade-dialog .grade-actions { display: grid; gap: 4px; }
+.grade-dialog .grade-shortcuts { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.grade-dialog .grade-shortcut {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 750;
+}
+.grade-dialog .grade-shortcut[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.grade-dialog .grade-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grade-dialog .grade-actions .button { margin: 0; min-height: 44px; }
+.grade-dialog .text-button.danger { min-height: 44px; justify-self: start; }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   #app .make-navigation .bottom-nav, .wait-card, .access-card, .quick-subjects {

@@ -11,7 +11,7 @@ class Element {
     this.children = children;
     this.events = {};
     this.value = attrs.value ?? "";
-    this.classList = { toggle() {} };
+    this.classList = { add() {}, toggle() {} };
     this.checked = Boolean(attrs.checked);
     this.disabled = Boolean(attrs.disabled);
     this.isConnected = true;
@@ -139,7 +139,20 @@ test('personal journal opens a subject overview without roster tables',async()=>
   assert.equal(descendants(page).filter(n=>n.attrs.class==='personal-subject-card').length,8);
   assert.equal(descendants(page).filter(n=>n.tag==='table').length,0);
   assert.doesNotMatch(page.textContent,/Коваль Андрій|Борги|Не здано/);
-  assert.match(page.textContent,/Внесено оцінок: 0 із 3/);
+  assert.match(page.textContent,/Ат\. 1|Семестр/);
+});
+
+test('personal overview shows both attestation averages, semester and the latest grade',async()=>{
+  const data=journalData();
+  data.averages={1:{кпз:{1:{average:4.5},2:{average:null},all:{average:4.25}}}};
+  data.records[1].updated_at='2026-11-02T12:00:00Z';
+  const {features}=setup(async()=>data);
+  await features.open('journal');
+  const subject=descendants(features.page('journal')).find(n=>n.attrs.class==='personal-subject-card');
+  assert.match(subject.textContent,/Ат\. 1 4,5/);
+  assert.match(subject.textContent,/Ат\. 2 —/);
+  assert.match(subject.textContent,/Семестр 4,25/);
+  assert.match(subject.textContent,/Остання 2/);
 });
 
 test('admin edits another students grade inline in group mode without approval',async()=>{
@@ -170,15 +183,15 @@ test('personal work editor saves only viewer grades and retains selected subject
   const page=features.page('journal');
   assert.equal(descendants(page).filter(n=>n.attrs.class==='personal-work').length,6);
   assert.equal(descendants(page).filter(n=>n.tag==='table').length,0);
-  assert.match(page.textContent,/Не внесено/);
-  let work=descendants(page).filter(n=>n.attrs.class==='personal-work')[4];
-  descendants(work).find(n=>n.tag==='button'&&n.textContent==='Внести оцінку').events.click();
-  work=descendants(page).filter(n=>n.attrs.class==='personal-work')[4];
-  const grade=descendants(work).find(n=>n.tag==='input'&&n.attrs.type==='number');
-  grade.value='4';
-  const note=descendants(work).find(n=>n.tag==='input'&&n!==grade);note.value='';
-  await descendants(work).find(n=>n.tag==='form').events.submit({preventDefault(){}});
-  assert.equal(panels.length,0);
+  assert.ok(descendants(page).some(n=>n.attrs['aria-label']?.startsWith('Внести оцінку')));
+  const work=descendants(page).filter(n=>n.attrs.class==='personal-work')[4];
+  descendants(work).find(n=>n.tag==='button').events.click();
+  assert.equal(panels.length,1);
+  assert.ok(!descendants(work).some(n=>n.tag==='form'));
+  const controls=descendants(panels[0]);
+  controls.find(n=>n.tag==='button'&&n.textContent==='4').events.click();
+  assert.equal(calls.length,1);
+  await controls.find(n=>n.tag==='form').events.submit({preventDefault(){}});
   assert.equal(calls[1][1].grade,4);
   assert.equal(calls[1][1].part,5);
   assert.equal(calls[1][1].user_id,1);
@@ -519,40 +532,39 @@ test('coursework remains editable inside its parent subject using its original k
   const data=journalData();data.subjects[0].name='Конструювання програмного забезпечення';
   data.subjects.push({key:'course',name:'Курсова робота з КПЗ',coursework_for:'кпз',labs:[{number:1,parts:1,title:'Курсова робота',attestation:null}]});
   const calls=[];
-  const {features}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
+  const {features,panels}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
   await features.open('journal');
   let page=features.page('journal');
   assert.equal(descendants(page).filter(n=>n.attrs.class==='personal-subject-card').length,1);
   descendants(page).find(n=>n.attrs.class==='personal-subject-card').events.click();
   let card=descendants(page).find(n=>n.attrs.class==='personal-work'&&n.textContent.includes('Курсова робота'));
   descendants(card).find(n=>n.tag==='button').events.click();
-  card=descendants(page).find(n=>n.attrs.class==='personal-work'&&n.textContent.includes('Курсова робота'));
-  descendants(card).find(n=>n.tag==='input'&&n.attrs.type==='number').value='5';
-  descendants(card).find(n=>n.tag==='input'&&n.attrs.type!=='number').value='';
-  await descendants(card).find(n=>n.tag==='form').events.submit({preventDefault(){}});
+  const controls=descendants(panels[0]);
+  controls.find(n=>n.attrs.inputmode==='decimal').value='5';
+  await controls.find(n=>n.tag==='form').events.submit({preventDefault(){}});
   assert.equal(calls[1][1].subject_key,'course');
   assert.equal(calls[1][1].user_id,1);
 });
 
 test('personal grade editing preserves revision and cancellation never writes',async()=>{
   const data=journalData(),calls=[];
-  const {features}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
+  const {features,panels}=setup(async(path,body)=>{calls.push([path,body]);return body?{}:data;});
   await features.open('journal',false,'?subject='+encodeURIComponent('кпз'));
   const page=features.page('journal');
   let work=descendants(page).find(n=>n.attrs.class==='personal-work');
   descendants(work).find(n=>n.tag==='button').events.click();
-  work=descendants(page).find(n=>n.attrs.class==='personal-work');
-  descendants(work).find(n=>n.tag==='button'&&n.textContent==='Скасувати').events.click();
+  descendants(panels[0]).find(n=>n.tag==='button'&&n.textContent==='Скасувати').events.click();
   assert.equal(calls.length,1);
   work=descendants(page).find(n=>n.attrs.class==='personal-work');
   descendants(work).find(n=>n.tag==='button').events.click();
-  work=descendants(page).find(n=>n.attrs.class==='personal-work');
-  descendants(work).find(n=>n.tag==='input'&&n.attrs.type==='number').value='4';
-  descendants(work).find(n=>n.tag==='input'&&n.attrs.type!=='number').value='Уточнення';
-  await descendants(work).find(n=>n.tag==='form').events.submit({preventDefault(){}});
+  const controls=descendants(panels[1]);
+  controls.find(n=>n.attrs.inputmode==='decimal').value='4,5';
+  controls.find(n=>n.tag==='input'&&n.attrs.inputmode!=='decimal').value='Уточнення';
+  await controls.find(n=>n.tag==='form').events.submit({preventDefault(){}});
   assert.equal(calls[1][1].record_id,1);
   assert.equal(calls[1][1].revision,0);
   assert.equal(calls[1][1].note,'Уточнення');
+  assert.equal(calls[1][1].grade,4.5);
 });
 
 test('admin subject selector keeps every student in the full grade table',async()=>{
@@ -588,7 +600,7 @@ test('mobile group journal edits one selected student and attestation with an ex
   assert.match(work.textContent,/ЛР 2/);
   descendants(work).find(node=>node.tag==='button').events.click();
   const panel=panels[0];
-  descendants(panel).find(node=>node.tag==='input'&&node.attrs.type==='number').value='4.5';
+  descendants(panel).find(node=>node.attrs.inputmode==='decimal').value='4.5';
   await descendants(panel).find(node=>node.tag==='form').events.submit({preventDefault(){}});
   const body=calls.find(([,value])=>value)?.[1];
   assert.deepEqual([body.user_id,body.record_id,body.revision,body.number,body.grade],[2,2,0,2,4.5]);
@@ -649,8 +661,8 @@ for (const presentation of ['personal', 'table', 'cards']) {
       await box.events.change({ target: box });
       assert.equal(box.value, 5);
     } else {
-      button(page, group ? '5' : 'Редагувати').events.click();
-      button(group ? panels[0] : page, 'Видалити оцінку').events.click();
+      button(page, '5').events.click();
+      button(panels[0], 'Видалити оцінку').events.click();
     }
     assert.equal(writes.length, 0);
     const confirmation = panels.at(-1);
@@ -660,7 +672,7 @@ for (const presentation of ['personal', 'table', 'cards']) {
     if (presentation === 'table') {
       assert.equal(descendants(page).find(n => n.attrs.class?.includes('journal-input')).value, '');
     } else {
-      assert.ok(button(page, group ? 'Не внесено' : 'Внести оцінку'));
+      assert.ok(button(page, group ? 'Не внесено' : '+'));
     }
   });
 }
