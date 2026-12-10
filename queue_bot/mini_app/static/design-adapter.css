@@ -83,7 +83,6 @@ button:active:not(:disabled) { transform:scale(.97); }
 .notice { background:var(--surface-2);border:1px solid var(--border);color:var(--muted);border-radius:14px;padding:14px;font-size:12px;line-height:1.6; }
 .button-row,.action-stack { display:flex;flex-wrap:wrap;gap:9px;margin:0; }
 .action-stack { flex-direction:column; }.button-row > * { min-width:0; }
-.install-card { display:grid;gap:12px;padding:24px; }
 .sheet-overlay { position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:18px;background:rgba(8,12,7,.5);backdrop-filter:blur(8px);animation:fade-in .16s ease; }
 .sheet { width:min(680px,100%);max-width:720px;max-height:min(800px,calc(100dvh - 36px));overflow:auto;border:1px solid var(--border);border-radius:26px;background:var(--surface-solid);box-shadow:0 28px 90px rgba(0,0,0,.28);padding:24px;animation:modal-in .2s ease; }
 .sheet-handle { display:none; }.sheet > .section-heading { margin:0 0 12px; }.sheet > .muted { display:block;margin-bottom:18px; }.sheet h2 { font-size:22px; }
@@ -313,10 +312,8 @@ button:active:not(:disabled) { transform:scale(.97); }
 .queue-position { background: var(--accent); color: var(--on-accent); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
 .header-brand { display: grid; text-align: left; }
 .header-brand small { color: var(--muted); font-size: 11px; }
-.mobile-top .prototype-theme { color: var(--text); background: var(--surface);
+.mobile-top .appearance-button { color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 12px; }
-.prototype-theme .bi-sun, :root[data-theme="dark"] .prototype-theme .bi-moon { display: none; }
-:root[data-theme="dark"] .prototype-theme .bi-sun { display: inline-block; }
 .schedule-screen .segments { margin: 0; }
 .schedule-dates { display: grid; gap: 10px; }
 .schedule-date-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
@@ -429,7 +426,7 @@ html, body { overflow-x: clip; }
 #app > .mobile-top.admin-top { background: var(--spotlight); color: var(--on-spotlight); }
 .admin-top .brand-mini, .admin-top .header-brand small { color: inherit; }
 .mobile-top button { min-height: 44px; }
-.mobile-top .prototype-theme { min-width: 44px; }
+.mobile-top .appearance-button { min-width: 44px; }
 
 #app .make-navigation .bottom-nav {
   display: grid;
@@ -515,8 +512,6 @@ html, body { overflow-x: clip; }
 .queue-place small { color: inherit; font-size: 10px; }
 .queue-place strong { font-size: 16px; }
 .make-admin > .btn-secondary { align-self: flex-start; }
-.make-more .more-row { min-height: 48px; text-align: left; }
-.make-more .more-row > strong { flex: 1; }
 .make-detail .queue-extra { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
 .make-detail .queue-extra summary { cursor: pointer; min-height: 44px; padding: 10px 4px; font-weight: 700; }
 .make-detail .queue-extra .action-stack { margin-top: 8px; }

@@ -1505,7 +1505,7 @@ window.createPI231Features = function (H) {
           state.token++;
           S.feature = null;
           navigate(
-            S.tab === "more" ? "more" : isAdmin() ? "admin" : "queues",
+            S.tab === "profile" ? "profile" : isAdmin() ? "admin" : "queues",
           );
         },
         "back-button",
