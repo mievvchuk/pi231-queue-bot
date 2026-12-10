@@ -70,10 +70,10 @@ function stamp(n){return new Date(Math.round(n*1000)).toISOString().slice(11,23)
   const plate=async text=>page.evaluate(text=>{const p=document.getElementById('plate');p.style.display='block';p.querySelector('p').textContent=text;},text);
   if(guide.id==='join'){
    await scene(0,'Як записатися на здачу: лабораторні, час і вільна комірка.');
-   await scene(1,'Відкрий предмет у «Чергах» і натисни «Переглянути місця».',async()=>{await queue();await tap(app.getByRole('button',{name:'Переглянути місця',exact:true}));});
+   await scene(1,'Відкрий предмет у «Чергах» і натисни «Стати в чергу».',async()=>{await queue();await tap(app.getByRole('button',{name:'Стати в чергу',exact:true}));});
    await scene(2,'Познач потрібні лабораторні. Їхні ліміти часу сумуються.',async()=>{await tap(app.getByRole('button',{name:'Лабораторна №1',exact:false}));await tap(app.getByRole('button',{name:'Лабораторна №2',exact:false}));await tap(app.getByRole('button',{name:'Продовжити',exact:true}));});
    await scene(3,'Обери планований час. Мінімум — 5 хвилин.',async()=>{await tap(app.getByRole('button',{name:'15 хв',exact:true}));await tap(app.getByRole('button',{name:'Продовжити',exact:true}));});
-   await scene(4,'Натисни вільну комірку й перевір деталі запису.',async()=>{await tap(app.getByRole('button',{name:'Місце 2, вільне',exact:true}));await tap(app.getByRole('button',{name:'Продовжити',exact:true}));});
+   await scene(4,'Натисни вільну комірку. Обраний номер з’явиться на кнопці підтвердження.',()=>tap(app.getByRole('button',{name:'Місце 2, вільне',exact:true})));
    await scene(5,'Підтвердь запис. Галочка означає, що сервер зберіг твоє місце.',async()=>{await tap(app.getByRole('button',{name:'Зайняти місце №2',exact:true}));await app.locator('.success-modal').waitFor();});
   }else if(guide.id==='complete'){
    await scene(0,'Після здачі познач фактично завершені лабораторні.');

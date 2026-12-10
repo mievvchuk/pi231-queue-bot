@@ -1,7 +1,7 @@
 "use strict";
 /* Native-DOM adaptation of the user's Figma Make source. Domain actions stay in app.js/features.js. */
 window.createPI231Design = function (H) {
-  const {S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue, labForm,
+  const {S, el, btn, small, api, sheet, closeSheet, navigate, openFeature, openQueue,
     avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast} = H;
   const glyph = name => el('i', {class:'bi bi-'+name, 'aria-hidden':'true'});
   const button = (text, action, variant='primary', name) => btn([name ? glyph(name) : null,text],action,'btn btn-'+variant);
@@ -82,7 +82,7 @@ window.createPI231Design = function (H) {
     return card('wait-card',
       el('h2',{},glyph('clock-history'),estimate.live?'Орієнтовне очікування':'Оцінка за планом черги'),
       el('strong',{class:'wait-value'},duration),
-      estimate.people_ahead?el('p',{},'Попереду: '+estimate.people_ahead):null,
+      estimate.people_ahead?el('p',{class:'wait-ahead'},'Попереду: '+estimate.people_ahead):null,
       minutes==null?small('Не всі учасники вказали час здачі.'):minutes>0
         ?small(estimate.live?'Сума запланованого часу учасників попереду.':'Сума запланованого часу. Виклик ще не почався.'):null);
   }
@@ -183,7 +183,7 @@ window.createPI231Design = function (H) {
         q.pair_plan?small(pairPlanText(q)):null),
       el('span',{class:'queue-row-bottom'},el('span',{},glyph('people'),q.count+' у черзі'),
         own?el('strong',{class:'queue-position'},'Місце №'+q.my_position):null,glyph('chevron-right')),
-    ],()=>openQueue(q.id),'card queue-row prototype-queue-row');
+    ],()=>openQueue(q.id),'card queue-row prototype-queue-row'+(own?' queue-row-with-position':''));
   }
   function queueSection(title, queues) {
     return el('section', {class: 'queue-section'}, el('h2', {}, title),
@@ -230,8 +230,9 @@ window.createPI231Design = function (H) {
     const panel=sheet('Стати в чергу',q.subject);panel.classList.add('join-modal');
     const progress=el('div',{class:'wizard-progress'}),body=el('div',{class:'wizard-panel'}),actions=el('div',{class:'modal-actions'});
     panel.append(progress,body,actions);
+    const slotsPerPage = 10, positionLimit = 100;
+    let slotPage = 0;
     const max=()=>q.labs.filter(l=>labs.includes(l.number)).reduce((sum,l)=>sum+l.max_minutes,0);
-    const row=(label,value,cls='')=>el('div',{class:cls},el('span',{},label),el('strong',{},value));
     const refresh=async()=>{q=await api('/queues/'+q.id);if(position!=null&&q.entries?.some(s=>s.position===position&&!s.vacant))position=null;};
     const submit=async()=>{
       if(S.busy)return;
@@ -242,38 +243,86 @@ window.createPI231Design = function (H) {
       }catch(error){
         message=error.message;
         if(error.status===401||error.status===403){closeSheet();await H.load();}
-        else {try{await refresh();}catch(_){} step=3;}
+        else {
+          if(position!==null)slotPage=Math.floor((position-1)/slotsPerPage);
+          try{await refresh();}catch(_){}
+          body.scrollTop=0;
+        }
       }finally{S.busy=false;if(panel.isConnected)draw();}
     };
     function draw(){
-      const steps=q.labs.length?[1,2,3,4]:[3,4];
+      const hasLabs=q.labs.length>0;
+      const choosingPlace=step===3;
       const alreadyJoined=q.entries?.some(row=>row.is_me);
-      progress.style.gridTemplateColumns='repeat('+steps.length+',1fr)';
-      progress.replaceChildren(...steps.map(n=>el('div',{class:n===step?'active':n<step?'done':''},el('span',{},n<step?glyph('check-lg'):steps.indexOf(n)+1),el('small',{},['Лабораторні','Час','Місце','Перевірка'][n-1]))));
+      progress.hidden=!hasLabs;
+      if(hasLabs)progress.replaceChildren(...['Лабораторні','Час','Місце'].map((label,index)=>{
+        const number=index+1;
+        return el('div',{class:number===step?'active':number<step?'done':'','aria-current':number===step?'step':null},
+          el('span',{},number<step?glyph('check-lg'):number),el('small',{},label));
+      }));
       body.replaceChildren();
       if(message)body.append(el('p',{class:'notice',role:'alert'},message));
       if(alreadyJoined)body.append(el('p',{class:'notice'},'Ти вже в цій черзі.'),button('Переглянути свій запис',()=>{closeSheet();openQueue(q.id);},'secondary'));
       if(step===1){
         body.append(el('h3',{},'Які лабораторні здаватимеш?'),el('p',{},'Можна обрати кілька. Їхні ліміти часу сумуються.'),el('div',{class:'lab-grid'},q.labs.map(l=>el('button',{type:'button',class:labs.includes(l.number)?'selected':'','aria-pressed':String(labs.includes(l.number)),onclick:()=>{labs=labs.includes(l.number)?labs.filter(n=>n!==l.number):[...labs,l.number].sort((a,b)=>a-b);minutes=Math.min(minutes,Math.max(5,max()));draw();}},el('span',{},'Лабораторна №'+l.number),el('small',{},'до '+l.max_minutes+' хв'),labs.includes(l.number)?glyph('check-circle-fill'):null))));
       } else if(step===2){
-        body.append(el('h3',{},'Скільки часу плануєш?'),el('p',{},'Для вибраних лабораторних доступно від 5 до '+max()+' хвилин.'),el('div',{class:'time-picker'},el('button',{type:'button','aria-label':'Зменшити час',disabled:minutes<=5,onclick:()=>{minutes=Math.max(5,minutes-5);draw();}},glyph('dash-lg')),el('div',{},el('strong',{},minutes),el('span',{},'хвилин')),el('button',{type:'button','aria-label':'Збільшити час',disabled:minutes>=max(),onclick:()=>{minutes=Math.min(max(),minutes+5);draw();}},glyph('plus-lg'))),el('div',{class:'time-presets'},[5,10,15,20,25,30,40,60,80].filter(n=>n<=max()).map(n=>btn(n+' хв',()=>{minutes=n;draw();},minutes===n?'active':''))),el('div',{class:'demo-note'},glyph('lightbulb'),el('span',{},'Обирай реалістичний час — це допомагає планувати здачу.')));
-      } else if(step===3){
-        const slots=q.join_slots||[];
-        const custom=el('input',{type:'number',min:1,max:100,step:1,inputmode:'numeric',placeholder:'Наприклад 14','aria-label':'Вільний номер від 1 до 100'});
-        if(!append&&position)custom.value=position;
-        custom.addEventListener('change',()=>{const n=Number(custom.value);if(!Number.isInteger(n)||n<1||n>100){message='Вкажи номер від 1 до 100.';draw();return;}if(q.entries?.some(s=>s.position===n&&!s.vacant)){message='Це місце вже зайняте.';draw();return;}position=n;append=false;message='';draw();});
-        body.append(el('label',{class:'field'},'Вільний номер від 1 до 100',custom),small('На схемі — перші 20 місць. Будь-який інший номер можна ввести вище.'));
-        body.append(el('div',{class:'section-heading'},el('div',{},el('h3',{},'Обери вільне місце'),el('p',{},q.status==='open'?'Місця перевіряються сервером перед записом.':'Запис у цю чергу закрито.')),el('button',{type:'button',class:'icon-button','aria-label':'Оновити місця',onclick:async()=>{try{await refresh();message='';draw();}catch(error){message=error.message;draw();}}},glyph('arrow-clockwise'))),
-          el('div',{class:'slot-legend'},[['free','Вільне'],['busy','Зайняте'],['chosen','Обране'],['yours','Власне']].map(([cls,label])=>el('span',{},el('i',{class:cls},cls==='yours'?'Ти':null),label))),
-          el('div',{class:'slots'},slots.map(s=>el('button',{type:'button',class:s.state+(position===s.number&&!append?' selected':''),disabled:s.state!=='free'||q.status!=='open','aria-label':'Місце '+s.number+', '+(s.state==='free'?'вільне':s.state==='yours'?'твоє':'зайняте'),'aria-pressed':String(position===s.number&&!append),onclick:()=>{position=s.number;append=false;draw();}},el('strong',{},s.number),el('small',{},s.state==='busy'?'Зайнято':s.state==='yours'?'Ти':position===s.number&&!append?'✓ Обрано':'Вільно')))),
-          button('Додатися в кінець · місце №'+q.append_position,()=>{append=true;position=null;draw();},append?'primary':'secondary','arrow-right-circle'));
-        if(!slots.some(s=>s.state==='free'))body.append(el('p',{class:'notice'},'У наявних комірках немає вільних місць. Можна додатися в кінець.'));
+        body.append(el('h3',{},'Скільки часу плануєш?'),el('p',{},'Доступний час: від 5 до '+max()+' хв.'),el('div',{class:'time-picker'},el('button',{type:'button','aria-label':'Зменшити час',disabled:minutes<=5,onclick:()=>{minutes=Math.max(5,minutes-5);draw();}},glyph('dash-lg')),el('div',{},el('strong',{},minutes),el('span',{},'хвилин')),el('button',{type:'button','aria-label':'Збільшити час',disabled:minutes>=max(),onclick:()=>{minutes=Math.min(max(),minutes+5);draw();}},glyph('plus-lg'))),el('div',{class:'time-presets'},[5,10,15,20,25,30,40,60,80].filter(n=>n<=max()).map(n=>btn(n+' хв',()=>{minutes=n;draw();},minutes===n?'active':''))));
       } else {
-        body.append(el('h3',{},'Перевір деталі запису'),el('p',{},'Перед підтвердженням сервер ще раз перевірить доступність місця.'),card('summary-card',row('Предмет',q.subject),...(q.labs.length?[row('Лабораторні',labs.map(n=>'№'+n).join(', ')),row('Планований час',minutes+' хв')]:[row('Тип','Консультація')]),row('Позиція','Місце №'+(append?q.append_position:position),'summary-place')));
+        const first = slotPage * slotsPerPage + 1;
+        const last = Math.min(first + slotsPerPage - 1, positionLimit);
+        const reported = new Map((q.join_slots || []).map(slot => [slot.number, slot.state]));
+        const occupied = new Set((q.entries || []).filter(entry => !entry.vacant).map(entry => entry.position));
+        const slots = Array.from({length: last - first + 1}, (_, index) => {
+          const number = first + index;
+          const state = reported.get(number) || (occupied.has(number) ? 'busy' : 'free');
+          const selected = position === number;
+          return el('button', {
+            type: 'button', class: state + (selected ? ' selected' : ''),
+            'data-position': number, disabled: state !== 'free' || q.status !== 'open',
+            'aria-label': 'Місце ' + number + ', ' + (state === 'free' ? 'вільне' : state === 'yours' ? 'твоє' : 'зайняте'),
+            'aria-pressed': String(selected),
+            onclick: () => {
+              position = number;
+              append = false;
+              message = '';
+              draw();
+              body.querySelector('[data-position="' + number + '"]')?.focus({preventScroll: true});
+            },
+          }, el('strong', {}, number));
+        });
+        const pageButton = (direction, label, icon, disabled) => el('button', {
+          type: 'button', class: 'icon-button', 'aria-label': label, 'data-slot-direction': direction, disabled,
+          onclick: () => {
+            slotPage += direction;
+            draw();
+            const target=body.querySelector('[data-slot-direction="' + direction + '"]:not(:disabled)')
+              || body.querySelector('.slot-pages button:not(:disabled)');
+            target?.focus({preventScroll: true});
+          },
+        }, glyph(icon));
+        const selectedLabs=labs.length>3?'Робіт: '+labs.length:'Лаб. '+labs.map(number=>'№'+number).join(', ');
+        body.append(
+          el('div',{class:'section-heading'},el('div',{},
+            el('h3',{},q.status==='open'?'Обери вільне місце':'Запис у цю чергу закрито'),
+            hasLabs?small(selectedLabs+' · '+minutes+' хв'):null),
+            el('button',{type:'button',class:'icon-button','aria-label':'Оновити місця',onclick:async()=>{try{await refresh();message='';draw();}catch(error){message=error.message;draw();}}},glyph('arrow-clockwise'))),
+          el('div', {class: 'slot-legend'}, [['free','Вільне'],['busy','Зайняте'],['chosen','Обране']].map(([state,label])=>el('span',{},el('i',{class:state}),label))),
+          el('div', {class: 'slots', role: 'group', 'aria-label': 'Місця від ' + first + ' до ' + last}, slots),
+          el('div', {class: 'slot-pages'},
+            pageButton(-1, 'Попередні місця', 'chevron-left', first === 1),
+            el('span', {}, 'Місця ' + first + '–' + last,
+              position !== null && (position < first || position > last) ? ' · обрано №' + position : null),
+            pageButton(1, 'Наступні місця', 'chevron-right', last === positionLimit)),
+          button('Додатися в кінець · місце №'+q.append_position,()=>{append=true;position=null;message='';draw();},append?'primary':'secondary','arrow-right-circle'),
+        );
       }
-      const next=button(step===4?(S.busy?'Записую…':'Зайняти місце №'+(append?q.append_position:position)):'Продовжити',()=>{if(step===4)submit();else{step++;draw();}},'primary',step===4?'check2-circle':'arrow-right');
-      next.disabled=S.busy||alreadyJoined||q.status!=='open'||(step===1&&!labs.length)||(step===3&&!append&&position==null);
-      actions.replaceChildren(button(step===steps[0]?'Скасувати':'Назад',()=>{if(step===steps[0])closeSheet();else{step--;draw();}},'secondary'),next);
+      const selectedPosition=append?q.append_position:position;
+      const confirmLabel=S.busy?'Записую…':selectedPosition===null?'Підтвердити запис':'Зайняти місце №'+selectedPosition;
+      const next=choosingPlace?button(confirmLabel,submit,'primary','check2-circle')
+        :button('Продовжити',()=>{step++;body.scrollTop=0;draw();},'primary','arrow-right');
+      next.disabled=S.busy||alreadyJoined||q.status!=='open'||(step===1&&!labs.length)||(choosingPlace&&selectedPosition===null);
+      const firstStep=!hasLabs||step===1;
+      actions.replaceChildren(button(firstStep?'Скасувати':'Назад',()=>{if(firstStep)closeSheet();else{step--;body.scrollTop=0;draw();}},'secondary'),next);
       if(S.busy)panel.querySelectorAll('button').forEach(n=>n.disabled=true);
     }
     draw();
@@ -334,13 +383,14 @@ window.createPI231Design = function (H) {
   function queuePage(q,own,entries,controls,dock,otherActions){
     const chips=own?.labs?.map(n=>badge('Лаб. №'+n,'accent'))||[];
     const ownStatus=q.lesson ? (q.lesson.states[String(own?.id)] || 'Місце збережене') : 'Позиція в загальній черзі';
-    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',H.goBack,'secondary','arrow-left')),
-      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('teacher-card',el('span',{class:'subject-icon large'},glyph(subjectIcon(q.subject))),el('div',{},el('h3',{},q.teacher),el('p',{},consultation(q)?'Консультація':q.title||'Лабораторні роботи'),q.pair_plan ? small(pairPlanText(q)) : null),q.status==='archived'?badge('Архівна черга','neutral'):null),
+    const main=el('div',{class:'detail-main'},card('teacher-card',el('span',{class:'subject-icon large'},glyph(subjectIcon(q.subject))),el('div',{},el('h3',{},q.teacher),el('p',{},consultation(q)?'Консультація':q.title||'Лабораторні роботи'),q.pair_plan ? small(pairPlanText(q)) : null),q.status==='archived'?badge('Архівна черга','neutral'):null),
+        !own && dock.children.length ? dock : null,
         isAdmin()?null:waitCard(q),
         own?card('your-place',el('div',{},el('p',{class:'eyebrow'},q.lesson?'Твоє збережене місце':'Твоє місце'),el('div',{class:'big-place'},'№'+own.position),el('p',{},ownStatus),q.lesson?.people_ahead!=null ? small('Людей попереду: '+q.lesson.people_ahead) : null),el('div',{class:'lab-chips'},chips,el('span',{},own.planned_minutes?own.planned_minutes+' хв':consultation(q)?'Консультація':'')),el('div',{class:'action-row'},dock)):null,
         controls,
-        el('div',{class:'section-heading'},el('h2',{},'Учасники'),small(q.count)),q.lesson?small('Номери — збережені місця. Порядок виклику — зверху вниз серед присутніх.'):null,el('section',{class:'card entry-list'},entries.length?entries:el('div',{class:'empty-state'},glyph('people'),el('h3',{},'Ти можеш бути першим')))),
-      el('aside',{class:'detail-side'},own ? otherActions : q.status === 'open' && !isAdmin() ? button('Переглянути місця', () => labForm(q), 'primary', 'grid-3x3-gap') : null)));
+        el('div',{class:'section-heading'},el('h2',{},'Учасники'),small(q.count)),q.lesson?small('Номери — збережені місця. Порядок виклику — зверху вниз серед присутніх.'):null,el('section',{class:'card entry-list'},entries.length?entries:el('div',{class:'empty-state'},glyph('people'),el('h3',{},'Ти можеш бути першим'))));
+    return el('main',{class:'page queue-detail make-detail'},heading(null,q.subject,button('Назад',H.goBack,'secondary','arrow-left')),
+      own?el('div',{class:'detail-grid'},main,el('aside',{class:'detail-side'},otherActions)):main);
   }
   function accessPage(...content){
     return el('main',{class:'app-access'},
@@ -367,14 +417,12 @@ window.createPI231Design = function (H) {
     page.classList.add('content');
     if(!page.classList.contains('page'))page.classList.add('legacy-page');
     if(S.feature)page.dataset.feature=S.feature;
-    const title=page.querySelector('.page-title'),date=page.querySelector('.date-control');
-    if(title && date && !page.classList.contains('schedule-screen')){const copy=el('div',{},...title.childNodes);title.className='page-header';title.append(copy,date);}
     return page;
   }
   function helpPage(){
     const answers=[['Як змінити місце в черзі?','Відкрий деталі черги й натисни на іншого учасника, щоб запропонувати обмін. На відповідь є 10 хвилин. Побажання вище або нижче також доступні в деталях.'],['Що робити, якщо місце зайняли?','Сітка оновиться й запропонує іншу вільну комірку. Обрані лабораторні та час залишаться збереженими у відкритому вікні.'],['Як встановити застосунок?','Відкрий вебверсію у Safari або Chrome та скористайся пунктом «Додати на головний екран» чи «Встановити застосунок».'],['Чому не надходять сповіщення?','Сповіщення надходять у чат із ботом у Telegram. Перевір, що ти запускав бота, не заблокував його та дозволив сповіщення в Telegram.']];
     return el('main',{class:'page make-help'},heading('Підтримка','Допомога й звернення',button('Нове звернення',()=>openFeature('bugs'),'primary','plus-lg')),
-      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('guide-card',el('span',{class:'icon-bubble'},glyph('play-circle')),el('div',{},el('h2',{},'Як працюють черги?'),el('p',{},'Коротка інструкція: від вибору лабораторних до завершення здачі.')),button('Переглянути',()=>{const panel=sheet('Як працюють черги?','');panel.append(el('p',{class:'notice'},'Відкрий «Черги», обери предмет і натисни «Переглянути місця». Познач лабораторні, час та вільну комірку. Перевір деталі й підтвердь запис. Після здачі натисни «Здав». Якщо робіт кілька — познач фактично здані; поки продовжуєш підхід, місце зберігається. Після «Завершити підхід» решта робіт переходить у кінець черги.'));},'secondary')),
+      el('div',{class:'detail-grid'},el('div',{class:'detail-main'},card('guide-card',el('span',{class:'icon-bubble'},glyph('play-circle')),el('div',{},el('h2',{},'Як працюють черги?'),el('p',{},'Коротка інструкція: від вибору лабораторних до завершення здачі.')),button('Переглянути',()=>{const panel=sheet('Як працюють черги?','');panel.append(el('p',{class:'notice'},'Відкрий «Черги», обери предмет і натисни «Стати в чергу». Познач лабораторні, час та вільну комірку. Натисни «Зайняти місце №…». Після здачі натисни «Здав». Якщо робіт кілька — познач фактично здані; поки продовжуєш підхід, місце зберігається. Після «Завершити підхід» решта робіт переходить у кінець черги.'));},'secondary')),
         videoGuides(),el('div',{class:'section-heading'},el('h2',{},'Поширені питання')),card('faq',answers.map(([question,answer],i)=>{const content=el('p',{hidden:i!==0},answer);const control=el('button',{type:'button','aria-expanded':String(i===0),onclick:()=>{content.hidden=!content.hidden;control.setAttribute('aria-expanded',String(!content.hidden));}},el('strong',{},question),glyph('chevron-down'));return el('div',{class:'faq-item'},control,content);}))),
       el('aside',{class:'detail-side'},card('',el('h3',{},'Твої звернення'),el('p',{class:'muted'},'Історія повідомлень та відповіді адміністратора.'),button('Переглянути',()=>openFeature('bugs'),'secondary','chat-left-text')),card('',el('h3',{},'Зв’язатися з нами'),el('p',{class:'muted'},'Опиши проблему й додай скриншот, якщо він допоможе.'),button('Нове звернення',()=>openFeature('bugs'),'primary','plus-lg')))));
   }
@@ -418,24 +466,25 @@ window.createPI231Design = function (H) {
       if(!seconds)node.closest('.swap-card')?.querySelectorAll('button').forEach(button=>button.disabled=true);
     });
   }
-  function lessonCard(slot){
+  function lessonCard(slot,date){
     const lessons=slot.lessons||[];
     const cancelled=lessons.length && lessons.every(item=>cancelledLesson(item.subject));
     const upcoming=S.data?.next_lesson;
-    const active=upcoming?.ongoing && S.scheduleDate===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
-    const state=cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
-    return el('div',{class:'lesson-row '+(!lessons.length?'lesson-empty':state)},
-      el('div',{class:'lesson-time'},el('strong',{},slot.number),el('span',{},slot.startTime+'–'+slot.endTime)),
-      card('lesson-card',el('div',{},lessons.length?lessons.map(l=>{
+    const active=upcoming?.ongoing && date===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
+    const state=!lessons.length?' lesson-empty':cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
+    return el('article',{class:'lesson-row'+state},
+      el('div',{class:'lesson-time'},el('strong',{},slot.number),
+        slot.startTime&&slot.endTime?el('span',{},slot.startTime+'–'+slot.endTime):null),
+      el('div',{class:'lesson-card'},lessons.length?lessons.map(l=>{
         const cancelled=cancelledLesson(l.subject);
         const details=l.teachers_raw?.length
           ? l.teachers_raw.map(t=>t.name+(t.room?' · ауд. '+t.room:'')).join(' / ')
           : [l.teacher,l.room&&'ауд. '+l.room].filter(Boolean).join(' · ');
-        return el('div',{class:'real-lesson'},el('h3',{},l.subject),!cancelled&&details?el('p',{},details):null,
-          l.note?el('p',{class:'lesson-note'},l.note):null,
+        return el('div',{class:'real-lesson'},el('div',{class:'lesson-title'},el('h3',{},l.subject),
           cancelled?badge('Скасовано','danger'):l.is_replacement?badge('Заміна','warning'):null,
-          active&&!cancelled?badge('Триває','success'):null);
-      }):[el('h3',{},'Заняття немає'),el('p',{},'Вільний час')])));
+          active&&!cancelled?badge('Триває','success'):null),
+          !cancelled&&details?el('p',{},details):null,l.note?el('p',{class:'lesson-note'},l.note):null);
+      }):el('p',{},'Заняття немає')));
   }
   return {navigation,topbar,homePage,queuesPage,profilePage,adminPage,queuePage,loginPage,accessPage,lessonCard,appearance,decorate,glyph,heading,card,badge,button,joinWizard,helpPage,swapsPage,tick};
 };

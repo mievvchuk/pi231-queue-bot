@@ -371,6 +371,20 @@ test("every feature page action has a real click handler or a submitted form", a
   }
 });
 
+test("admin group keeps search and student actions without a manual add form", async () => {
+  const { features, S } = setup(async () => ({
+    users: [{ id: 1, name: "Тестовий студент", telegram_id: -1 }],
+  }));
+  S.mode = "admin";
+  await features.open("admin-group");
+  const page = features.page("admin-group");
+  const nodes = descendants(page);
+  assert.equal(nodes.some(node => node.tag === "form"), false);
+  assert.ok(nodes.some(node => node.attrs.placeholder === "Пошук за ПІБ"));
+  assert.ok(nodes.some(node => node.attrs["aria-label"] === "Змінити ПІБ"));
+  assert.match(page.textContent, /Тестовий студент/);
+});
+
 test("empty replacement lists never render a literal null action", async () => {
   const { S, features } = setup(async () => ({ active: [], archived: [] }));
   S.mode = "admin";

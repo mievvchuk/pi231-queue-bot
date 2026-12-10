@@ -10,7 +10,7 @@ class Element {
     this.tag = tag;
     this.children = [];
     this.attrs = {};
-    this.classList = { add() {}, remove() {}, toggle() {} };
+    this.classList = { add() {}, remove() {}, toggle() {}, contains: name => String(this.className || '').split(' ').includes(name) };
     this.style = { setProperty() {} };
   }
   append(...items) {
@@ -170,7 +170,7 @@ test("successful retry leaves the fatal screen after access is restored", async 
   assert.equal(app.S.fatal, null);
 });
 
-test("transient schedule failure preserves date controls and navigation", async () => {
+test("transient schedule failure preserves period buttons and navigation", async () => {
   const { app, context, root } = setup();
   context.fetch = async () => result({ error: "Тимчасова помилка" }, 500);
   await app.loadSchedule("2026-10-31");
@@ -178,7 +178,17 @@ test("transient schedule failure preserves date controls and navigation", async 
   assert.ok(!app.S.fatal);
   for (const text of ["Сьогодні", "Завтра", "Профіль", "Спробувати знову"])
     assert.ok(root.textContent.includes(text));
-  assert.ok(!root.textContent.includes("На обрану дату занять немає."));
+  assert.ok(!root.textContent.includes("Занять немає."));
+});
+
+for (const design of [false, true]) test('schedule shows three periods without manual date controls, design='+design, async () => {
+  const {app,context,root}=setup(design);
+  context.fetch=async()=>result(schedule('2026-10-30'));
+  await app.loadSchedule('2026-10-30');
+  assert.ok(!allNodes(root).some(node=>node.attrs.type==='date'||node.attrs['aria-label']==='Дні тижня'));
+  assert.ok(!allNodes(root).some(node=>node.attrs['aria-label']==='Наступний день'));
+  const periods=allNodes(root).find(node=>node.className==='segments');
+  assert.deepEqual(allNodes(periods).filter(node=>node.tag==='button').map(node=>node.textContent),['Сьогодні','Завтра','Тиждень']);
 });
 
 test("latest selected date wins and the initial request shows loading", async () => {
@@ -266,6 +276,29 @@ test("week schedule uses seven real dates and five timed slots per loaded day", 
     35,
   );
   assert.equal(root.textContent.split("14:50–16:10").length - 1, 7);
+});
+
+test('retrying a failed weekly schedule keeps the week view', async () => {
+  const {app,context,root}=setup();
+  context.fetch=async()=>result({error:'Тимчасова помилка'},500);
+  await app.loadWeek('2026-10-30');
+  const retry=allNodes(root).find(node=>node.tag==='button'&&node.textContent==='Спробувати знову');
+  context.fetch=async url=>result(schedule(new URL(url,'https://offline.test').searchParams.get('date')));
+  await retry.listeners.click();
+  assert.equal(app.S.scheduleView,'week');
+  assert.equal(app.S.weekSchedule.length,7);
+});
+
+test('compact schedule shows subgroup details and marks an active lesson only on its own date', () => {
+  const {app}=setup(true);
+  app.S.data.next_lesson={date:'2026-10-30',number:2,ongoing:true};
+  const slot={number:2,startTime:'10:00',endTime:'11:20',lessons:[
+    {subject:'Мережі',teachers_raw:[{name:'Викладач 1',room:'A1'},{name:'Викладач 2',room:'A2'}],is_replacement:true},
+    {subject:'Скасовано',note:'Підгрупа 2'},
+  ]};
+  const today=app.design.lessonCard(slot,'2026-10-30').textContent;
+  for(const text of ['10:00–11:20','Мережі','ауд. A1','ауд. A2','Заміна','Скасовано','Підгрупа 2','Триває'])assert.ok(today.includes(text),text);
+  assert.doesNotMatch(app.design.lessonCard(slot,'2026-10-29').textContent,/Триває/);
 });
 
 test("day timetable renders five numbered timed slots without inventing lessons", async () => {
@@ -461,6 +494,48 @@ test('home shows real upcoming class and personal positions without invented wai
   for(const text of ['НАЙБЛИЖЧА ПАРА','11:50–13:10','231','ТВІЙ ЗАПИС','8','Інші записи','#15','≈ 30 хв']) assert.ok(page.textContent.includes(text),text);
   assert.ok(!page.textContent.includes('очікування'));
 });
+for (const design of [false, true]) test('queue detail offers eligible students one join action before participants, design='+design, () => {
+  const {app}=setup(design);
+  const q={id:1,subject:'Предмет',teacher:'Викладач',status:'open',count:1,labs:[],entries:[{id:2,name:'Інший студент',position:1}],wait:{minutes:null,people_ahead:1,live:false}};
+  app.S.queue=q;
+  const label='Стати в чергу';
+  const page=app.queuePage();
+  const text=page.textContent;
+  assert.equal(allNodes(page).filter(n=>n.tag==='button'&&n.textContent.includes(label)).length,1);
+  assert.ok(text.indexOf(label)<text.indexOf('Учасники'));
+  if(design) assert.match(text,/Час невідомий.*Попереду: 1/);
+  q.status='closed';
+  assert.doesNotMatch(app.queuePage().textContent,/Стати в чергу/);
+  q.status='open';
+  app.S.mode='admin';
+  app.S.data.me.is_admin=true;
+  assert.doesNotMatch(app.queuePage().textContent,/Стати в чергу/);
+});
+
+test('signup offers numbered buttons through 100 without a position field', () => {
+  const {app,context}=setup(true);
+  const body=new Element('body');
+  context.document.body=body;
+  context.requestAnimationFrame=()=>{};
+  app.design.joinWizard({id:1,subject:'Предмет',status:'open',labs:[],entries:[{position:22,vacant:false}],append_position:23});
+  const nodes=()=>allNodes(body);
+  const find=label=>nodes().find(n=>n.attrs['aria-label']===label);
+  assert.ok(!nodes().some(n=>n.tag==='input'));
+  assert.equal(nodes().filter(n=>n.attrs['data-position']!==undefined).length,10);
+  assert.equal(nodes().find(n=>n.tag==='button'&&n.textContent.includes('Підтвердити запис'))?.disabled,true);
+  assert.equal(find('Попередні місця').attrs.disabled,'');
+  find('Наступні місця').listeners.click();
+  find('Наступні місця').listeners.click();
+  assert.equal(find('Місце 22, зайняте').attrs.disabled,'');
+  find('Місце 21, вільне').listeners.click();
+  assert.equal(find('Місце 21, вільне').attrs['aria-pressed'],'true');
+  assert.equal(nodes().find(n=>n.tag==='button'&&n.textContent.includes('Зайняти місце №21'))?.disabled,false);
+  assert.doesNotMatch(body.textContent,/Перевір деталі запису|Продовжити/);
+  for(let page=2;page<9;page++)find('Наступні місця').listeners.click();
+  assert.equal(find('Наступні місця').attrs.disabled,'');
+  assert.ok(find('Місце 100, вільне'));
+});
+
 test('queue detail puts participants before tools and preserves completion and retry actions', () => {
   const {app}=setup();
   app.S.queue={id:1,subject:'Машинне навчання',teacher:'Викладач',status:'open',count:1,labs:[{number:4}],entries:[{id:1,name:'Тест Студент',position:8,is_me:true,labs:[4],planned_minutes:30}]};
