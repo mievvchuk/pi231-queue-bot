@@ -63,7 +63,6 @@
     up: 'M12 20V4 M5 11l7-7 7 7',
     down: 'M12 4v16 M5 13l7 7 7-7',
     home: 'M3 11 12 3l9 8 M5 10v11h5v-7h4v7h5V10',
-    more: 'M5 12h.01 M12 12h.01 M19 12h.01',
     queues: "M4 4h16v4H4z M4 12h16 M4 17h10 M4 21h7",
     schedule: "M4 5h16v16H4z M8 3v4 M16 3v4 M4 11h16 M8 15h2 M14 15h2 M8 18h2",
     profile: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 6 0 0 1 16 0v2",
@@ -77,7 +76,7 @@
     moon: 'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
   };
   function icon(name) {
-    if (window.PI231Icon && !['home','more','up','down','sun','moon'].includes(name)) return window.PI231Icon(name);
+    if (window.PI231Icon && !['home','up','down','sun','moon'].includes(name)) return window.PI231Icon(name);
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     for (const [k, v] of Object.entries({
       viewBox: "0 0 24 24",
@@ -494,9 +493,6 @@
     const html=document.documentElement;
     html.dataset.theme=value; html.dataset.accent=presentation.accent;
     html.style.colorScheme=value; html.classList.toggle('reduce-motion',presentation.reduced);
-    const themeButton=root.querySelector?.('.prototype-theme');
-    themeButton?.setAttribute('aria-label',value==='dark'?'Увімкнути світлу тему':'Увімкнути темну тему');
-    themeButton?.setAttribute('aria-pressed',String(value==='dark'));
     const color=value==='dark'?'#0a1020':'#eef5ff';
     document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content',color);
     try {tg?.setHeaderColor?.(color);tg?.setBackgroundColor?.(color);}catch(_){}
@@ -690,11 +686,16 @@
       ["home", "Головна"],
       ["queues", "Черги"],
       ["schedule", "Розклад"],
-      ["more", "Ще"],
+      ["profile", "Профіль"],
     ];
-    const activeTab = S.queue ? 'queues' : (S.feature || ['profile', 'admin', 'help'].includes(S.tab)) ? 'more' : S.tab;
+    const activeTab = S.queue ? 'queues' : (S.feature || ['profile', 'admin', 'help', 'swaps'].includes(S.tab)) ? 'profile' : S.tab;
     if (navCache) {
-      navCache.buttons.forEach((node, i) => node.classList.toggle('active', tabs[i][0] === activeTab));
+      navCache.buttons.forEach((node, i) => {
+        const selected = tabs[i][0] === activeTab;
+        node.classList.toggle('active', selected);
+        if (selected) node.setAttribute('aria-current', 'page');
+        else node.removeAttribute('aria-current');
+      });
       navCache.control.select(Math.max(0, tabs.findIndex(([key]) => key === activeTab)));
       return navCache.node;
     }
@@ -745,36 +746,6 @@
     const [year, month, day] = (plan.finish_date || "").split("-");
     const finish = day ? " · остання пара " + day + "." + month + "." + year : "";
     return "Залишилось пар: " + plan.remaining + finish;
-  }
-  function queueCard(q) {
-    return btn(
-      [
-        el(
-          "div",
-          { class: "position-tile" },
-          el("strong", {}, q.my_position),
-          el("span", {}, "у черзі"),
-        ),
-        el(
-          "div",
-          { class: "queue-copy" },
-          q.status === 'archived' ? el('span',{class:'status'},'Архівна черга')
-            : q.my_position === 1 ? el('span',{class:'status open'},'Твоя черга') : null,
-          el("h3", {}, q.subject),
-          el(
-            "p",
-            { class: "teacher" },
-            labText({labs: q.my_labs, planned_minutes: q.my_planned_minutes}) ||
-              (consultation(q) ? "Консультація" : q.teacher),
-          ),
-          small(q.count + " у черзі"),
-          q.pair_plan ? small(pairPlanText(q)) : null,
-        ),
-        icon("arrow"),
-      ],
-      () => openQueue(q.id),
-      "queue-card record-card",
-    );
   }
   const consultation = (q) =>
     q.type === "consultation" || q.subject.includes("Курсова");
@@ -844,25 +815,6 @@
         el('div',{class:'subject-copy'},el('strong',{},q.subject),small(labText({labs:q.my_labs,planned_minutes:q.my_planned_minutes}) || (consultation(q)?'Консультація':q.teacher))),
         el('strong',{class:'compact-position'},'#'+q.my_position),icon('arrow'),
       ],()=>openQueue(q.id),'compact-record'))) : null,
-    );
-  }
-  function morePage() {
-    if (design) return design.morePage();
-    const links=[['journal','mortarboard','Електронний журнал','Лабораторні, оцінки та атестації'],['profile','profile','Профіль і мої обміни','Акаунт, записи та запити на обмін'],['help','help','Допомога','Як працюють черги'],['bugs','bugs','Звернення','Повідомити про проблему']];
-    if(S.data.me.is_admin) links.unshift(['admin','admin','Керування групою','Черги, студенти та розклад']);
-    return el('main',{},el('div',{class:'page-title'},el('h1',{},'Ще'),small('Усе інше — в одному місці.')),
-      el('div',{class:'more-list'},links.map(([key,glyph,title,description])=>btn([icon(glyph),el('span',{},el('strong',{},title),small(description)),icon('arrow')],()=>{
-        if(key==='admin'){ S.mode='admin'; navigate('admin'); }
-        else if(key==='profile') navigate('profile'); else openFeature(key);
-      },'more-row'))),
-      installCard(),
-    );
-  }
-  function installCard() {
-    return el('section',{class:'card install-card'},el('h2',{},'Окремий застосунок'),
-      small(initData ? 'Встанови PWA із Safari або Chrome: вона відкриватиметься окремим вікном.' : 'Встанови на телефон або ПК та відкривай без пошуку вкладки.'),
-      btn(initData?'Відкрити вебверсію / PWA':'Встановити застосунок',async()=>toast(await window.PI231PWA?.install() || 'Відкрий меню браузера для встановлення.'),'button secondary'),
-      el('p',{class:'muted'},'Telegram потрібен лише для підтвердження входу.'),
     );
   }
   function queuesPage() {
@@ -1761,8 +1713,7 @@
   }
   function profilePage() {
     if(design) return design.profilePage();
-    const own = mine(),
-      name = S.data.me.name;
+    const name = S.data.me.name;
     return el(
       "main",
       {},
@@ -1787,25 +1738,13 @@
       inbox(),
       el(
         "div",
-        { class: "section-heading" },
-        el("h2", {}, "Мої записи"),
-        badge(own.length),
-      ),
-      el("div", { class: "queue-grid" }, own.map(queueCard)),
-      !own.length
-        ? empty(
-            "Твій час вільний",
-            "Знайди потрібний предмет у вкладці «Черги».",
-          )
-        : null,
-      el(
-        "div",
         { class: "notice" },
         "Звичні кнопки залишилися в чаті. Твої дані однакові в боті та мініапці.",
       ),
       el(
         "div",
         { class: "action-stack" },
+        btn("Електронний журнал", () => openFeature("journal"), "button secondary"),
         btn(
           "Мої пропозиції предметів і викладачів",
           () => openFeature("proposals"),
@@ -1817,9 +1756,12 @@
           "button secondary",
         ),
         btn("Допомога", () => openFeature("help"), "button secondary"),
+        S.data.me.is_admin ? btn("Керування групою", () => {
+          S.mode = 'admin';
+          navigate('admin');
+        }, "button secondary") : null,
       ),
       btn(initData ? "Повернутися до бота" : "До черг", () => initData ? tg?.close() : navigate('queues'), "button secondary"),
-      installCard(),
       !initData ? btn("Вийти з акаунта", async () => {
         try {
           const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: authHeaders() });
@@ -2197,8 +2139,7 @@
               ? profilePage()
               : S.tab === "admin" && isAdmin()
                 ? adminPage()
-                : S.tab === 'more' ? morePage()
-                  : S.tab === 'home' ? homePage() : queuesPage();
+                : S.tab === 'home' ? homePage() : queuesPage();
     design?.decorate(page);
     const nav = bottomnav();
     if (root.insertBefore && nav.parentNode === root) root.insertBefore(page, nav);
@@ -2246,8 +2187,8 @@
     pairPlanText,
   });
   design = window.createPI231Design?.({S, el, btn, small, api, sheet, closeSheet, navigate, goBack, openFeature, openQueue,
-    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance, toggleTheme,
-    mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, installCard, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
+    labForm, avatarFace, consultation, labText, pairPlanText, isAdmin, render, toast, appearanceSettings, setAppearance,
+    mutate, load, logout, completionForm, adminEntryForm, confirmSheet, reference, download, browserSession, loginFailureMessage, initData, filteredQueues, queueTypes});
   window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change',()=>{if(presentation.theme==='system')theme();});
   async function openInitialFeature() {
     if (S.fatal || !S.data?.me.is_registered) return;

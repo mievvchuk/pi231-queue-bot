@@ -83,7 +83,6 @@ button:active:not(:disabled) { transform:scale(.97); }
 .notice { background:var(--surface-2);border:1px solid var(--border);color:var(--muted);border-radius:14px;padding:14px;font-size:12px;line-height:1.6; }
 .button-row,.action-stack { display:flex;flex-wrap:wrap;gap:9px;margin:0; }
 .action-stack { flex-direction:column; }.button-row > * { min-width:0; }
-.install-card { display:grid;gap:12px;padding:24px; }
 .sheet-overlay { position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:18px;background:rgba(8,12,7,.5);backdrop-filter:blur(8px);animation:fade-in .16s ease; }
 .sheet { width:min(680px,100%);max-width:720px;max-height:min(800px,calc(100dvh - 36px));overflow:auto;border:1px solid var(--border);border-radius:26px;background:var(--surface-solid);box-shadow:0 28px 90px rgba(0,0,0,.28);padding:24px;animation:modal-in .2s ease; }
 .sheet-handle { display:none; }.sheet > .section-heading { margin:0 0 12px; }.sheet > .muted { display:block;margin-bottom:18px; }.sheet h2 { font-size:22px; }
@@ -155,27 +154,35 @@ button:active:not(:disabled) { transform:scale(.97); }
 .report-charts>.card{margin:0!important;min-width:0;padding:24px!important}
 .report-tabs{display:flex!important;width:100%;max-width:480px;margin:18px 0}
 .report-tabs>button{flex:1;min-width:0!important;padding:10px!important}
-.history-subjects,.history-participants,.student-roster{display:grid;gap:18px}
+.history-subjects,.history-participants{display:grid;gap:18px}
 .history-subject{display:grid;gap:12px;margin-bottom:14px}
 .history-subject>h2{font-size:20px;margin:8px 0}
-.history-session,.history-person,.student-card{margin:0!important;padding:22px!important;min-width:0}
+.history-session,.history-person{margin:0!important;padding:22px!important;min-width:0}
 .history-session>.button-row{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap}
 .history-session>.button-row>button{flex:1;min-width:150px}
 .history-timezone{font-size:13px;color:var(--muted);margin:10px 0 20px}
-.history-person-summary,.student-flags{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.history-person-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
 .history-attempts{margin-top:16px;border-top:1px solid var(--border);padding-top:12px}
 .history-attempts summary{cursor:pointer;font-size:14px;padding:8px 0}
 .history-attempt{display:grid;gap:6px;padding:14px 0;border-bottom:1px solid var(--border)}
-.student-identity{display:flex;align-items:flex-start;gap:14px;min-width:0}
-.student-avatar{position:relative;flex:0 0 52px;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--text);overflow:hidden;font-weight:600}
+.student-roster{display:grid;gap:8px}
+.student-roster .student-card{
+  display:flex;flex-flow:row wrap;align-items:center;gap:4px 8px;min-width:0;
+  margin:0;padding:10px 12px;border-radius:16px;
+}
+.student-identity{display:flex;align-items:flex-start;flex:1 1 168px;gap:10px;min-width:0}
+.student-avatar{position:relative;flex:0 0 36px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--text);overflow:hidden;font-size:13px;font-weight:600}
 .student-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.student-copy{display:grid;gap:5px;min-width:0;flex:1}
-.student-copy h3{margin:0!important;font-size:17px!important;overflow-wrap:anywhere}
-.student-username{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
-.student-copy small{font-size:12px}
-.student-flags{margin:4px 0 0}
-.student-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--border)}
-.student-actions>button{flex:1;min-width:130px}
+.student-copy{display:grid;gap:2px;min-width:0;flex:1;line-height:1.35;overflow-wrap:anywhere}
+.content .student-copy h3{margin:0;font-size:15px;font-weight:750}
+.student-username,.student-copy > .muted{font-size:12px;color:var(--muted)}
+.student-flags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:2px}
+.student-flags .badge{padding:3px 7px}
+.student-actions{display:flex;gap:8px;margin-inline-start:auto}
+.student-actions .icon-button{
+  width:44px;height:44px;padding:0;border:1px solid var(--border);color:var(--text);font-size:16px;
+}
+.student-actions .student-delete{color:var(--danger)}
 @media(min-width:700px){.report-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.report-charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:1200px){.report-stats{grid-template-columns:repeat(5,minmax(0,1fr))}}
 
@@ -305,10 +312,8 @@ button:active:not(:disabled) { transform:scale(.97); }
 .queue-position { background: var(--accent); color: var(--on-accent); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
 .header-brand { display: grid; text-align: left; }
 .header-brand small { color: var(--muted); font-size: 11px; }
-.mobile-top .prototype-theme { color: var(--text); background: var(--surface);
+.mobile-top .appearance-button { color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 12px; }
-.prototype-theme .bi-sun, :root[data-theme="dark"] .prototype-theme .bi-moon { display: none; }
-:root[data-theme="dark"] .prototype-theme .bi-sun { display: inline-block; }
 .schedule-screen .segments { margin: 0; }
 .schedule-dates { display: grid; gap: 10px; }
 .schedule-date-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
@@ -421,7 +426,7 @@ html, body { overflow-x: clip; }
 #app > .mobile-top.admin-top { background: var(--spotlight); color: var(--on-spotlight); }
 .admin-top .brand-mini, .admin-top .header-brand small { color: inherit; }
 .mobile-top button { min-height: 44px; }
-.mobile-top .prototype-theme { min-width: 44px; }
+.mobile-top .appearance-button { min-width: 44px; }
 
 #app .make-navigation .bottom-nav {
   display: grid;
@@ -507,8 +512,6 @@ html, body { overflow-x: clip; }
 .queue-place small { color: inherit; font-size: 10px; }
 .queue-place strong { font-size: 16px; }
 .make-admin > .btn-secondary { align-self: flex-start; }
-.make-more .more-row { min-height: 48px; text-align: left; }
-.make-more .more-row > strong { flex: 1; }
 .make-detail .queue-extra { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
 .make-detail .queue-extra summary { cursor: pointer; min-height: 44px; padding: 10px 4px; font-weight: 700; }
 .make-detail .queue-extra .action-stack { margin-top: 8px; }

@@ -16,18 +16,17 @@ window.createPI231Design = function (H) {
     ['queues', 'Черги', 'people'],
     ['schedule', 'Розклад', 'calendar3'],
     ['journal', 'Оцінки', 'mortarboard'],
-    ['more', 'Ще', 'three-dots'],
+    ['profile', 'Профіль', 'person'],
   ];
   const adminTabs = [
     ['admin', 'Черги', 'people'],
     ['admin-group', 'Студенти', 'person-lines-fill'],
     ['schedule', 'Розклад', 'calendar3'],
-    ['more', 'Ще', 'three-dots'],
+    ['profile', 'Профіль', 'person'],
   ];
   const queueTab = () => isAdmin() ? 'admin' : 'queues';
   const go = key => {
     if (S.busy || (S.loading && !S.scheduleLoading)) return;
-    if (key === 'appearance') return appearance();
     if (key === 'journal' || key === 'owner' || key === 'bugs' || key.startsWith('admin-')) return openFeature(key);
     navigate(key);
   };
@@ -40,7 +39,7 @@ window.createPI231Design = function (H) {
   function navigation() {
     const admin = isAdmin(), tabs = admin ? adminTabs : studentTabs;
     const page = S.queue || S.feature === 'create' ? queueTab() : S.feature || S.tab;
-    const active = page === 'admin-history' ? 'admin' : tabs.some(([key]) => key === page) ? page : 'more';
+    const active = page === 'admin-history' ? 'admin' : tabs.some(([key]) => key === page) ? page : 'profile';
     if (!nav || navMode !== admin) {
       navMode = admin;
       nav = el('div', {class: 'make-navigation'},
@@ -58,39 +57,12 @@ window.createPI231Design = function (H) {
     return nav;
   }
   function topbar(){
-    const dark=document.documentElement?.dataset.theme==='dark';
     const home=!isAdmin() && S.tab==='home' && !S.feature && !S.queue;
     return el('header',{class:'mobile-top'+(isAdmin()?' admin-top':'')},
       btn([el('span',{class:'brand-mark'},avatarFace('bot','ПІ')),el('span',{class:'header-brand'},
         el('strong',{},home?'Навчальний день':'ПІ–231'),small(isAdmin()?'Режим адміністратора':home?'ПІ–231':'Навчальна група'))],()=>go(isAdmin()?'admin':'home'),'brand-mini'),
       el('div',{},S.data.me.is_admin?el('button',{type:'button',class:'button secondary mobile-mode-switch','aria-label':isAdmin()?'Режим студента':'Режим адміністратора',onclick:switchMode},isAdmin()?'До студента':'До адміна'):null,
-        el('button',{type:'button',class:'icon-button prototype-theme','aria-label':dark?'Увімкнути світлу тему':'Увімкнути темну тему','aria-pressed':String(dark),onclick:H.toggleTheme},glyph('sun'),glyph('moon'))));
-  }
-  function morePage() {
-    const common = [
-      ['profile', 'Профіль', 'person'],
-      ['swaps', 'Обміни місцями', 'arrow-left-right'],
-      ['appearance', 'Оформлення', 'palette'],
-      ['help', 'Допомога', 'question-circle'],
-      ['bugs', 'Мої звернення', 'chat-left-text'],
-    ];
-    const management = [
-      ['journal', 'Журнал групи', 'journal-bookmark'],
-      ['admin-subjects', 'Предмети й викладачі', 'book'],
-      ['admin-replacements', 'Заміни в розкладі', 'calendar2-week'],
-      ['admin-saturdays', 'Робочі суботи', 'calendar-check'],
-    ];
-    if (S.data.me.is_owner) {
-      management.push(['admin-bugs', 'Звернення студентів', 'inbox'], ['owner', 'Налаштування власника', 'gear']);
-    }
-    const list = (title, links) => el('section', {class: 'queue-section'},
-      el('h2', {}, title),
-      el('div', {class: 'more-list'}, links.map(([key, label, name]) =>
-        el('button', {type: 'button', class: 'more-row', 'data-destination': key, onclick: () => go(key)},
-          glyph(name), el('strong', {}, label), glyph('chevron-right')))));
-    return el('main', {class: 'page make-more'}, heading(null, 'Ще'),
-      isAdmin() ? list('Керування групою', management) : null,
-      list('Профіль і допомога', common));
+        el('button',{type:'button',class:'icon-button appearance-button','aria-label':'Оформлення',onclick:appearance},glyph('palette'))));
   }
   const unique = values => [...new Set(values.filter(Boolean))];
   const lessonNames = lessons => unique(lessons.map(item=>item.subject)).join(' / ');
@@ -328,21 +300,28 @@ window.createPI231Design = function (H) {
     panel.append(body,el('div',{class:'modal-actions'},el('span',{class:'saved-hint'},glyph('cloud-check'),' Зберігається автоматично'),button('Готово',closeSheet)));refresh();
   }
   function profilePage(){
-    const own=ownQueues(),name=S.data.me.name;
-    const settings=(name,title,description,action)=>btn([el('span',{class:'subject-icon'},glyph(name)),el('div',{},el('strong',{},title),el('small',{},description)),glyph('chevron-right')],action,'');
+    const name=S.data.me.name;
+    const settings=(name,title,description,action)=>btn([el('span',{class:'subject-icon'},glyph(name)),el('div',{},el('strong',{},title),description?el('small',{},description):null),glyph('chevron-right')],action,'');
     const group=(title,...items)=>el('section',{class:'profile-menu'},el('h2',{},title),card('settings-list',items));
+    const management=[
+      ['journal','Журнал групи','journal-bookmark'],
+      ['admin-subjects','Предмети й викладачі','book'],
+      ['admin-replacements','Заміни в розкладі','calendar2-week'],
+      ['admin-saturdays','Робочі суботи','calendar-check'],
+    ];
+    if(S.data.me.is_owner){
+      management.push(['admin-bugs','Звернення студентів','inbox'],['owner','Налаштування власника','gear']);
+    }
     return el('main',{class:'page make-profile'},el('header',{class:'page-header'},el('h1',{},'Профіль')),
       card('profile-card',el('div',{class:'profile-avatar'},avatarFace('me',initials(name))),
         el('div',{},el('h2',{},name),el('p',{},'ПІ-231 · '+(isAdmin()?'Адміністратор':'Студент')),badge([glyph('shield-check'),' Telegram підтверджено'],'success'))),
       group('Навчання',settings('arrow-left-right','Обміни',S.data.swaps.length?'Запитів на обмін: '+S.data.swaps.length:'Запити на обмін місцями',()=>go('swaps')),
         settings('journal-bookmark','Мої пропозиції','Предмети та викладачі',()=>openFeature('proposals'))),
-      group('Застосунок',settings('palette','Оформлення','Тема, колір та анімації',appearance),
-        settings('phone','Встановити PWA','Додати на головний екран',async()=>toast(await window.PI231PWA?.install()||'Скористайся меню браузера → Встановити застосунок.'))),
       group('Підтримка',settings('question-circle','Допомога','Як користуватися застосунком',()=>go('help')),
         settings('chat-left-text','Звернення та відповіді','Повідомити про проблему',()=>openFeature('bugs'))),
+      isAdmin()?group('Керування групою',...management.map(([key,label,icon])=>settings(icon,label,null,()=>go(key)))):null,
       S.data.me.is_admin?card('profile-admin',el('h2',{},'Для адміністраторів'),
         settings('shield-check',isAdmin()?'Режим студента':'Режим адміністратора','Перемкнути режим роботи',switchMode)):null,
-      own.length?el('section',{class:'profile-menu'},el('h2',{},'Мої записи'),el('div',{class:'queue-list'},own.map(queueRow))):null,
       !H.initData?button('Вийти з профілю',H.logout,'ghost','box-arrow-right'):null);
   }
   function adminPage() {
@@ -458,6 +437,6 @@ window.createPI231Design = function (H) {
           active&&!cancelled?badge('Триває','success'):null);
       }):[el('h3',{},'Заняття немає'),el('p',{},'Вільний час')])));
   }
-  return {navigation,topbar,homePage,morePage,queuesPage,profilePage,adminPage,queuePage,loginPage,accessPage,lessonCard,appearance,decorate,glyph,heading,card,badge,button,joinWizard,helpPage,swapsPage,tick};
+  return {navigation,topbar,homePage,queuesPage,profilePage,adminPage,queuePage,loginPage,accessPage,lessonCard,appearance,decorate,glyph,heading,card,badge,button,joinWizard,helpPage,swapsPage,tick};
 };
 

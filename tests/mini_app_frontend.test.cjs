@@ -82,7 +82,7 @@ function setup(enableDesign = false, featureStub = null) {
   // Export the existing closure only in this VM; production contains no test hooks.
   vm.runInContext(
     source.slice(0, source.indexOf('  document.addEventListener("keydown"')) +
-      "\nthis.appTest = {S, design, load, openInitialFeature, loadSchedule, loadWeek, navigate, adminPage, topbar, profilePage, loadAvatars, homePage, morePage, bottomnav, queuePage, queuesPage, rerender:()=>render(), setRender: fn => {render=fn;}, loginFailureMessage, attachLiquidLens: typeof attachLiquidLens === 'function' ? attachLiquidLens : null, installPressOptics: typeof installPressOptics === 'function' ? installPressOptics : null};\n})();",
+      "\nthis.appTest = {S, design, load, openInitialFeature, loadSchedule, loadWeek, navigate, adminPage, topbar, profilePage, loadAvatars, homePage, bottomnav, queuePage, queuesPage, rerender:()=>render(), setRender: fn => {render=fn;}, loginFailureMessage, attachLiquidLens: typeof attachLiquidLens === 'function' ? attachLiquidLens : null, installPressOptics: typeof installPressOptics === 'function' ? installPressOptics : null};\n})();",
     context,
   );
   const app = context.appTest;
@@ -176,7 +176,7 @@ test("transient schedule failure preserves date controls and navigation", async 
   await app.loadSchedule("2026-10-31");
   assert.equal(app.S.scheduleDate, "2026-10-31");
   assert.ok(!app.S.fatal);
-  for (const text of ["Сьогодні", "Завтра", "Ще", "Спробувати знову"])
+  for (const text of ["Сьогодні", "Завтра", "Профіль", "Спробувати знову"])
     assert.ok(root.textContent.includes(text));
   assert.ok(!root.textContent.includes("На обрану дату занять немає."));
 });
@@ -408,13 +408,13 @@ test('bottom navigation exposes the main destinations for each role', () => {
   const opened = [];
   const {app} = setup(true, {open: key => opened.push(key)});
   const tabs = () => app.design.navigation().querySelector('.bottom-nav').querySelectorAll('[data-page]');
-  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['home', 'queues', 'schedule', 'journal', 'more']);
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['home', 'queues', 'schedule', 'journal', 'profile']);
   tabs().find(node => node.dataset.page === 'journal').listeners.click();
   assert.deepEqual(opened, ['journal']);
 
   app.S.mode = 'admin';
   app.S.queue = {id: 1};
-  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['admin', 'admin-group', 'schedule', 'more']);
+  assert.deepEqual(Array.from(tabs(), node => node.dataset.page), ['admin', 'admin-group', 'schedule', 'profile']);
   assert.equal(tabs().filter(node => node.attrs['aria-current'] === 'page').length, 1);
   assert.equal(tabs().find(node => node.attrs['aria-current'] === 'page').dataset.page, 'admin');
 });
@@ -446,13 +446,11 @@ for (const design of [false, true]) test('admin menus do not expose removed stat
   const page=app.adminPage();
   assert.doesNotMatch(page.textContent,/Звіти|Статистика|діаграми/);
 });
-test('four-tab navigation keeps secondary features reachable through More', () => {
+test('fallback navigation opens the profile and keeps the journal reachable', () => {
   const {app}=setup();
   const nav=app.bottomnav();
-  assert.deepEqual(allNodes(nav).filter(n=>n.tag==='button').map(n=>n.textContent.trim()),['Головна','Черги','Розклад','Ще']);
-  for(const text of ['Профіль','Допомога','Звернення','Керування групою','PWA'])
-    assert.ok(app.morePage().textContent.includes(text));
-  assert.ok(!app.morePage().textContent.includes('Опитування'));
+  assert.deepEqual(allNodes(nav).filter(n=>n.tag==='button').map(n=>n.textContent.trim()),['Головна','Черги','Розклад','Профіль']);
+  assert.match(app.profilePage().textContent, /Електронний журнал/);
 });
 test('home shows real upcoming class and personal positions without invented waits', () => {
   const {app}=setup();
@@ -646,6 +644,19 @@ test('student queues show personal places first and retain search while changing
   assert.match(page.querySelector('.queue-row').textContent, /Консультація/);
 });
 
+test('profile keeps learning and support without the app settings block', () => {
+  const {app} = setup(true);
+  app.S.data.queues = [{id: 1, subject: 'КПЗ', status: 'open', my_position: 2}];
+  const tabs = allNodes(app.bottomnav()).filter(n => n.tag === 'button');
+  assert.equal(tabs.some(n => n.attrs['data-page'] === 'more'), false);
+  assert.equal(tabs.find(n => n.attrs['data-page'] === 'profile')?.textContent.trim(), 'Профіль');
+  const profile = app.profilePage();
+  assert.match(profile.textContent, /Навчання/);
+  assert.match(profile.textContent, /Підтримка/);
+  assert.doesNotMatch(profile.textContent, /Мої записи|Оформлення|Встановити PWA/);
+  assert.match(app.queuesPage().textContent, /Мої записи/);
+});
+
 test('admin mode switch remains visible in mobile topbar and profile',()=>{
   const {app}=setup(true,{open(){}});
   app.S.mode='student';app.S.data.me.is_admin=true;
@@ -667,7 +678,7 @@ test('bootstrap selects admin mode once and preserves deliberate student mode',a
 test('admin journal entry requests full group scope',()=>{
   const calls=[];const {app}=setup(true,{open:(...args)=>calls.push(args)});
   app.S.mode='admin';app.S.data.me.is_admin=true;
-  const link=allNodes(app.morePage()).find(n=>n.attrs['data-destination']==='journal');
+  const link=allNodes(app.profilePage()).find(n=>n.tag==='button'&&n.textContent.includes('Журнал групи'));
   link.listeners.click();
   assert.equal(calls[0][0],'journal');assert.match(calls[0][2],/scope=group/);
 });

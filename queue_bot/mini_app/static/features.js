@@ -595,110 +595,119 @@ window.createPI231Features = function (H) {
       fullName = input({ maxlength: 200 });
     const users = rows(data.users || data.items),
       roster = el("div", { class: "student-roster" });
+    const actionButton = (label, glyph, run) => el("button", {
+      type: "button",
+      class: "icon-button" + (glyph === "trash" ? " student-delete" : ""),
+      title: label,
+      "aria-label": label,
+      onclick: run,
+    }, el("i", { class: "bi bi-" + glyph, "aria-hidden": "true" }));
     const userCard = (user) => {
-      const node = card(
-        el("h3", {}, user.full_name || user.name),
-        small("ID: " + user.telegram_id),
-        badge(user.is_blocked ? "Обмежено" : "Активний"),
-        user.protected
-          ? badge("Адміністратор")
-          : el(
-              "div",
-              { class: "button-row" },
-              btn(
-                "Змінити ПІБ",
-                () => {
-                  const name = input({
-                    value: user.full_name || user.name,
-                    maxlength: 200,
-                  });
-                  edit(
-                    "Змінити ПІБ",
-                    [field("Повне ім’я", name)],
-                    "Зберегти",
-                    (ctx) =>
-                      send(
-                        path,
-                        {
-                          action: "rename",
-                          user_id: user.id,
-                          name: name.value.trim(),
-                        },
-                        ctx,
-                      ),
-                  );
-                },
-                "button secondary",
-              ),
-              btn(
-                user.is_blocked ? "Розбанувати" : "Обмежити доступ",
-                () => {
-                  if (user.is_blocked)
-                    confirm(
-                      "Розбанувати студента?",
-                      user.full_name || user.name,
-                      path,
-                      { action: "unban", user_id: user.id },
-                    );
-                  else {
-                    const days = input({
-                      type: "number",
-                      min: 1,
-                      max: 36500,
-                      step: 1,
-                      value: 1,
-                    });
-                    const permanent = checkbox("Безстрокове блокування");
-                    edit(
-                      "Обмеження доступу",
-                      [
-                        el(
-                          "p",
-                          { class: "notice" },
-                          "Студента буде прибрано з активних черг.",
-                        ),
-                        field("Кількість днів", days),
-                        permanent.view,
-                      ],
-                      "Підтвердити",
-                      (ctx) =>
-                        send(
-                          path,
-                          {
-                            action: permanent.node.checked ? "block" : "ban",
-                            user_id: user.id,
-                            days: Number(days.value),
-                          },
-                          ctx,
-                        ),
-                    );
-                  }
-                },
-                "button secondary",
-              ),
-              btn(
-                "Видалити",
-                () =>
-                  confirm(
-                    "Видалити студента?",
-                    user.full_name || user.name,
-                    path,
-                    { action: "delete", user_id: user.id },
-                  ),
-                "text-button danger",
-              ),
-            ),
+      const name = user.full_name || user.name || "Студент";
+      const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("");
+      const identity = el("div", {
+        class: "student-identity",
+        "data-student-id": user.id,
+        "data-telegram-id": user.telegram_id,
+      },
+        el("span", { class: "student-avatar", "aria-hidden": "true" }, el("span", {}, initials)),
+        el("div", { class: "student-copy" },
+          el("h3", {}, name),
+          el("span", { class: "student-username" }, user.telegram_id > 0 ? "Завантаження Telegram…" : "Без Telegram"),
+          small(user.telegram_id > 0 ? "Telegram ID: " + user.telegram_id : "Додано вручну · Telegram ще не підключено"),
+          el("div", { class: "student-flags" },
+            badge(user.is_blocked ? "Обмежено" : "Активний"),
+            user.protected ? badge("Адміністратор") : null),
+        ),
       );
-      const children=[...node.children];
-      const avatar=el('span',{class:'student-avatar','aria-hidden':'true'},el('span',{},(user.full_name||user.name||'Студент').split(' ').filter(Boolean).map(n=>n[0]).slice(0,2).join('')));
-      const identity=el('div',{class:'student-identity','data-student-id':user.id,'data-telegram-id':user.telegram_id},avatar,
-        el('div',{class:'student-copy'},children[0],el('span',{class:'student-username'},user.telegram_id>0?'Завантаження Telegram…':'Без Telegram'),
-          small(user.telegram_id>0?'Telegram ID: '+user.telegram_id:'Додано вручну · Telegram ще не підключено'),
-          el('div',{class:'student-flags'},children[2],user.protected?children[3]:null)));
-      if(!user.protected)children[3]?.setAttribute('class','button-row student-actions');
-      node.setAttribute('class','card request-card student-card');
-      node.replaceChildren(identity,...(!user.protected?children.slice(3):[]));
-      return node;
+      return el("section", { class: "card student-card" }, identity,
+        user.protected ? null : el(
+          "div",
+          { class: "student-actions" },
+          actionButton(
+            "Змінити ПІБ",
+            "pencil",
+            () => {
+              const name = input({
+                value: user.full_name || user.name,
+                maxlength: 200,
+              });
+              edit(
+                "Змінити ПІБ",
+                [field("Повне ім’я", name)],
+                "Зберегти",
+                (ctx) =>
+                  send(
+                    path,
+                    {
+                      action: "rename",
+                      user_id: user.id,
+                      name: name.value.trim(),
+                    },
+                    ctx,
+                  ),
+              );
+            },
+          ),
+          actionButton(
+            user.is_blocked ? "Розбанувати" : "Обмежити доступ",
+            user.is_blocked ? "unlock" : "lock",
+            () => {
+              if (user.is_blocked)
+                confirm(
+                  "Розбанувати студента?",
+                  user.full_name || user.name,
+                  path,
+                  { action: "unban", user_id: user.id },
+                );
+              else {
+                const days = input({
+                  type: "number",
+                  min: 1,
+                  max: 36500,
+                  step: 1,
+                  value: 1,
+                });
+                const permanent = checkbox("Безстрокове блокування");
+                edit(
+                  "Обмеження доступу",
+                  [
+                    el(
+                      "p",
+                      { class: "notice" },
+                      "Студента буде прибрано з активних черг.",
+                    ),
+                    field("Кількість днів", days),
+                    permanent.view,
+                  ],
+                  "Підтвердити",
+                  (ctx) =>
+                    send(
+                      path,
+                      {
+                        action: permanent.node.checked ? "block" : "ban",
+                        user_id: user.id,
+                        days: Number(days.value),
+                      },
+                      ctx,
+                    ),
+                );
+              }
+            },
+          ),
+          actionButton(
+            "Видалити",
+            "trash",
+            () =>
+              confirm(
+                "Видалити студента?",
+                user.full_name || user.name,
+                path,
+                { action: "delete", user_id: user.id },
+              ),
+          ),
+        ),
+      );
     };
     const show = (query) => {
       roster.replaceChildren(
@@ -1496,7 +1505,7 @@ window.createPI231Features = function (H) {
           state.token++;
           S.feature = null;
           navigate(
-            S.tab === "more" ? "more" : isAdmin() ? "admin" : "queues",
+            S.tab === "profile" ? "profile" : isAdmin() ? "admin" : "queues",
           );
         },
         "back-button",
