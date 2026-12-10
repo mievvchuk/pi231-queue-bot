@@ -211,6 +211,47 @@ html, :root[data-theme] {
 .access-actions > small { text-align: center; }
 .sheet-overlay { background: var(--glass-overlay); }
 .sheet { background: var(--surface-solid); }
+.sheet.join-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 460px);
+  max-height: min(620px, calc(92dvh - var(--app-safe-top)));
+  margin-inline: auto;
+  padding: 10px 12px calc(10px + var(--app-safe-bottom));
+  overflow: hidden;
+}
+.join-modal > :not(.wizard-panel) { flex: 0 0 auto; }
+.join-modal > .section-heading { margin-bottom: 2px; }
+.join-modal > .section-heading h2 { font-size: 19px; }
+.join-modal > .muted { margin-bottom: 4px; }
+.join-modal .wizard-progress { padding: 6px 0; }
+.join-modal .wizard-panel { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 2px; }
+.join-modal .wizard-panel .section-heading { margin: 0; }
+.join-modal .wizard-panel h3 { font-size: 16px; }
+.join-modal .wizard-panel > p { margin: 3px 0 7px; }
+.join-modal .wizard-panel .notice { padding: 7px 9px; }
+.join-modal .modal-actions { padding: 7px 0 0; }
+.join-modal :is(.modal-actions, .slot-pages) button, .join-modal .section-heading .icon-button { min-height: 44px; }
+.join-modal .section-heading .icon-button, .join-modal .slot-pages .icon-button { width: 44px; }
+.join-modal .lab-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.join-modal .lab-grid button { min-height: 46px; padding: 4px 7px; font-size: 13px; overflow-wrap: anywhere; }
+.join-modal .lab-grid button small { grid-column: 1; margin: 0; font-size: 11px; }
+.join-modal .time-picker { gap: 16px; padding: 4px 0; }
+.join-modal .time-picker strong { font-size: 32px; }
+.join-modal .time-presets { flex-wrap: nowrap; justify-content: flex-start; justify-content: safe center; gap: 4px; margin-bottom: 0; overflow-x: auto; }
+.join-modal .time-presets button { flex: 0 0 auto; min-width: 36px; min-height: 44px; padding: 4px 3px; font-size: 12px; }
+.join-modal .slot-legend { gap: 8px; margin: 0 0 5px; font-size: 11px; }
+.join-modal .slot-legend i { width: 11px; height: 11px; }
+.join-modal .slots { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 0; }
+.join-modal .slots button { min-height: 44px; padding: 0 2px; border-radius: 8px; }
+.join-modal .slots button strong { font-size: 14px; }
+.join-modal .slots button.busy strong { text-decoration: line-through; }
+.join-modal .slots button.selected { transform: none; }
+.join-modal .slot-pages { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 12px; }
+.join-modal .slot-pages span { text-align: center; }
+.join-modal .slot-pages button:disabled { opacity: .4; }
+.join-modal .slot-pages + .btn { min-height: 44px; }
+.join-modal .summary-card > div { min-height: 36px; }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   #app .make-navigation .bottom-nav, .wait-card, .access-card, .quick-subjects {

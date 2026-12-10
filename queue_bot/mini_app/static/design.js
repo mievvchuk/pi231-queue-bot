@@ -230,6 +230,8 @@ window.createPI231Design = function (H) {
     const panel=sheet('Стати в чергу',q.subject);panel.classList.add('join-modal');
     const progress=el('div',{class:'wizard-progress'}),body=el('div',{class:'wizard-panel'}),actions=el('div',{class:'modal-actions'});
     panel.append(progress,body,actions);
+    const slotsPerPage = 10, positionLimit = 100;
+    let slotPage = 0;
     const max=()=>q.labs.filter(l=>labs.includes(l.number)).reduce((sum,l)=>sum+l.max_minutes,0);
     const row=(label,value,cls='')=>el('div',{class:cls},el('span',{},label),el('strong',{},value));
     const refresh=async()=>{q=await api('/queues/'+q.id);if(position!=null&&q.entries?.some(s=>s.position===position&&!s.vacant))position=null;};
@@ -242,7 +244,12 @@ window.createPI231Design = function (H) {
       }catch(error){
         message=error.message;
         if(error.status===401||error.status===403){closeSheet();await H.load();}
-        else {try{await refresh();}catch(_){} step=3;}
+        else {
+          if(position!==null)slotPage=Math.floor((position-1)/slotsPerPage);
+          try{await refresh();}catch(_){}
+          step=3;
+          body.scrollTop=0;
+        }
       }finally{S.busy=false;if(panel.isConnected)draw();}
     };
     function draw(){
@@ -256,24 +263,57 @@ window.createPI231Design = function (H) {
       if(step===1){
         body.append(el('h3',{},'Які лабораторні здаватимеш?'),el('p',{},'Можна обрати кілька. Їхні ліміти часу сумуються.'),el('div',{class:'lab-grid'},q.labs.map(l=>el('button',{type:'button',class:labs.includes(l.number)?'selected':'','aria-pressed':String(labs.includes(l.number)),onclick:()=>{labs=labs.includes(l.number)?labs.filter(n=>n!==l.number):[...labs,l.number].sort((a,b)=>a-b);minutes=Math.min(minutes,Math.max(5,max()));draw();}},el('span',{},'Лабораторна №'+l.number),el('small',{},'до '+l.max_minutes+' хв'),labs.includes(l.number)?glyph('check-circle-fill'):null))));
       } else if(step===2){
-        body.append(el('h3',{},'Скільки часу плануєш?'),el('p',{},'Для вибраних лабораторних доступно від 5 до '+max()+' хвилин.'),el('div',{class:'time-picker'},el('button',{type:'button','aria-label':'Зменшити час',disabled:minutes<=5,onclick:()=>{minutes=Math.max(5,minutes-5);draw();}},glyph('dash-lg')),el('div',{},el('strong',{},minutes),el('span',{},'хвилин')),el('button',{type:'button','aria-label':'Збільшити час',disabled:minutes>=max(),onclick:()=>{minutes=Math.min(max(),minutes+5);draw();}},glyph('plus-lg'))),el('div',{class:'time-presets'},[5,10,15,20,25,30,40,60,80].filter(n=>n<=max()).map(n=>btn(n+' хв',()=>{minutes=n;draw();},minutes===n?'active':''))),el('div',{class:'demo-note'},glyph('lightbulb'),el('span',{},'Обирай реалістичний час — це допомагає планувати здачу.')));
+        body.append(el('h3',{},'Скільки часу плануєш?'),el('p',{},'Доступний час: від 5 до '+max()+' хв.'),el('div',{class:'time-picker'},el('button',{type:'button','aria-label':'Зменшити час',disabled:minutes<=5,onclick:()=>{minutes=Math.max(5,minutes-5);draw();}},glyph('dash-lg')),el('div',{},el('strong',{},minutes),el('span',{},'хвилин')),el('button',{type:'button','aria-label':'Збільшити час',disabled:minutes>=max(),onclick:()=>{minutes=Math.min(max(),minutes+5);draw();}},glyph('plus-lg'))),el('div',{class:'time-presets'},[5,10,15,20,25,30,40,60,80].filter(n=>n<=max()).map(n=>btn(n+' хв',()=>{minutes=n;draw();},minutes===n?'active':''))));
       } else if(step===3){
-        const slots=q.join_slots||[];
-        const custom=el('input',{type:'number',min:1,max:100,step:1,inputmode:'numeric',placeholder:'Наприклад 14','aria-label':'Вільний номер від 1 до 100'});
-        if(!append&&position)custom.value=position;
-        custom.addEventListener('change',()=>{const n=Number(custom.value);if(!Number.isInteger(n)||n<1||n>100){message='Вкажи номер від 1 до 100.';draw();return;}if(q.entries?.some(s=>s.position===n&&!s.vacant)){message='Це місце вже зайняте.';draw();return;}position=n;append=false;message='';draw();});
-        body.append(el('label',{class:'field'},'Вільний номер від 1 до 100',custom),small('На схемі — перші 20 місць. Будь-який інший номер можна ввести вище.'));
-        body.append(el('div',{class:'section-heading'},el('div',{},el('h3',{},'Обери вільне місце'),el('p',{},q.status==='open'?'Місця перевіряються сервером перед записом.':'Запис у цю чергу закрито.')),el('button',{type:'button',class:'icon-button','aria-label':'Оновити місця',onclick:async()=>{try{await refresh();message='';draw();}catch(error){message=error.message;draw();}}},glyph('arrow-clockwise'))),
-          el('div',{class:'slot-legend'},[['free','Вільне'],['busy','Зайняте'],['chosen','Обране'],['yours','Власне']].map(([cls,label])=>el('span',{},el('i',{class:cls},cls==='yours'?'Ти':null),label))),
-          el('div',{class:'slots'},slots.map(s=>el('button',{type:'button',class:s.state+(position===s.number&&!append?' selected':''),disabled:s.state!=='free'||q.status!=='open','aria-label':'Місце '+s.number+', '+(s.state==='free'?'вільне':s.state==='yours'?'твоє':'зайняте'),'aria-pressed':String(position===s.number&&!append),onclick:()=>{position=s.number;append=false;draw();}},el('strong',{},s.number),el('small',{},s.state==='busy'?'Зайнято':s.state==='yours'?'Ти':position===s.number&&!append?'✓ Обрано':'Вільно')))),
-          button('Додатися в кінець · місце №'+q.append_position,()=>{append=true;position=null;draw();},append?'primary':'secondary','arrow-right-circle'));
-        if(!slots.some(s=>s.state==='free'))body.append(el('p',{class:'notice'},'У наявних комірках немає вільних місць. Можна додатися в кінець.'));
+        const first = slotPage * slotsPerPage + 1;
+        const last = Math.min(first + slotsPerPage - 1, positionLimit);
+        const reported = new Map((q.join_slots || []).map(slot => [slot.number, slot.state]));
+        const occupied = new Set((q.entries || []).filter(entry => !entry.vacant).map(entry => entry.position));
+        const slots = Array.from({length: last - first + 1}, (_, index) => {
+          const number = first + index;
+          const state = reported.get(number) || (occupied.has(number) ? 'busy' : 'free');
+          const selected = position === number;
+          return el('button', {
+            type: 'button', class: state + (selected ? ' selected' : ''),
+            'data-position': number, disabled: state !== 'free' || q.status !== 'open',
+            'aria-label': 'Місце ' + number + ', ' + (state === 'free' ? 'вільне' : state === 'yours' ? 'твоє' : 'зайняте'),
+            'aria-pressed': String(selected),
+            onclick: () => {
+              position = number;
+              append = false;
+              message = '';
+              draw();
+              body.querySelector('[data-position="' + number + '"]')?.focus({preventScroll: true});
+            },
+          }, el('strong', {}, number));
+        });
+        const pageButton = (direction, label, icon, disabled) => el('button', {
+          type: 'button', class: 'icon-button', 'aria-label': label, 'data-slot-direction': direction, disabled,
+          onclick: () => {
+            slotPage += direction;
+            draw();
+            const target=body.querySelector('[data-slot-direction="' + direction + '"]:not(:disabled)')
+              || body.querySelector('.slot-pages button:not(:disabled)');
+            target?.focus({preventScroll: true});
+          },
+        }, glyph(icon));
+        body.append(
+          el('div',{class:'section-heading'},el('h3',{},q.status==='open'?'Обери вільне місце':'Запис у цю чергу закрито'),el('button',{type:'button',class:'icon-button','aria-label':'Оновити місця',onclick:async()=>{try{await refresh();message='';draw();}catch(error){message=error.message;draw();}}},glyph('arrow-clockwise'))),
+          el('div', {class: 'slot-legend'}, [['free','Вільне'],['busy','Зайняте'],['chosen','Обране']].map(([state,label])=>el('span',{},el('i',{class:state}),label))),
+          el('div', {class: 'slots', role: 'group', 'aria-label': 'Місця від ' + first + ' до ' + last}, slots),
+          el('div', {class: 'slot-pages'},
+            pageButton(-1, 'Попередні місця', 'chevron-left', first === 1),
+            el('span', {}, 'Місця ' + first + '–' + last,
+              position !== null && (position < first || position > last) ? ' · обрано №' + position : null),
+            pageButton(1, 'Наступні місця', 'chevron-right', last === positionLimit)),
+          button('Додатися в кінець · місце №'+q.append_position,()=>{append=true;position=null;message='';draw();},append?'primary':'secondary','arrow-right-circle'),
+        );
       } else {
         body.append(el('h3',{},'Перевір деталі запису'),el('p',{},'Перед підтвердженням сервер ще раз перевірить доступність місця.'),card('summary-card',row('Предмет',q.subject),...(q.labs.length?[row('Лабораторні',labs.map(n=>'№'+n).join(', ')),row('Планований час',minutes+' хв')]:[row('Тип','Консультація')]),row('Позиція','Місце №'+(append?q.append_position:position),'summary-place')));
       }
-      const next=button(step===4?(S.busy?'Записую…':'Зайняти місце №'+(append?q.append_position:position)):'Продовжити',()=>{if(step===4)submit();else{step++;draw();}},'primary',step===4?'check2-circle':'arrow-right');
+      const next=button(step===4?(S.busy?'Записую…':'Зайняти місце №'+(append?q.append_position:position)):'Продовжити',()=>{if(step===4)submit();else{step++;body.scrollTop=0;draw();}},'primary',step===4?'check2-circle':'arrow-right');
       next.disabled=S.busy||alreadyJoined||q.status!=='open'||(step===1&&!labs.length)||(step===3&&!append&&position==null);
-      actions.replaceChildren(button(step===steps[0]?'Скасувати':'Назад',()=>{if(step===steps[0])closeSheet();else{step--;draw();}},'secondary'),next);
+      actions.replaceChildren(button(step===steps[0]?'Скасувати':'Назад',()=>{if(step===steps[0])closeSheet();else{step--;body.scrollTop=0;draw();}},'secondary'),next);
       if(S.busy)panel.querySelectorAll('button').forEach(n=>n.disabled=true);
     }
     draw();

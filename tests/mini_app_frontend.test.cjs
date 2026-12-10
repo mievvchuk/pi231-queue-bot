@@ -479,6 +479,27 @@ for (const design of [false, true]) test('queue detail offers eligible students 
   assert.doesNotMatch(app.queuePage().textContent,/Стати в чергу/);
 });
 
+test('signup offers numbered buttons through 100 without a position field', () => {
+  const {app,context}=setup(true);
+  const body=new Element('body');
+  context.document.body=body;
+  context.requestAnimationFrame=()=>{};
+  app.design.joinWizard({id:1,subject:'Предмет',status:'open',labs:[],entries:[{position:22,vacant:false}],append_position:23});
+  const nodes=()=>allNodes(body);
+  const find=label=>nodes().find(n=>n.attrs['aria-label']===label);
+  assert.ok(!nodes().some(n=>n.tag==='input'));
+  assert.equal(nodes().filter(n=>n.attrs['data-position']!==undefined).length,10);
+  assert.equal(find('Попередні місця').attrs.disabled,'');
+  find('Наступні місця').listeners.click();
+  find('Наступні місця').listeners.click();
+  assert.equal(find('Місце 22, зайняте').attrs.disabled,'');
+  find('Місце 21, вільне').listeners.click();
+  assert.equal(find('Місце 21, вільне').attrs['aria-pressed'],'true');
+  for(let page=2;page<9;page++)find('Наступні місця').listeners.click();
+  assert.equal(find('Наступні місця').attrs.disabled,'');
+  assert.ok(find('Місце 100, вільне'));
+});
+
 test('queue detail puts participants before tools and preserves completion and retry actions', () => {
   const {app}=setup();
   app.S.queue={id:1,subject:'Машинне навчання',teacher:'Викладач',status:'open',count:1,labs:[{number:4}],entries:[{id:1,name:'Тест Студент',position:8,is_me:true,labs:[4],planned_minutes:30}]};
