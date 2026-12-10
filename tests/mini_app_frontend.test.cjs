@@ -646,6 +646,14 @@ test('student queues show personal places first and retain search while changing
   assert.match(page.querySelector('.queue-row').textContent, /Консультація/);
 });
 
+test('profile keeps learning and support without the app settings block', () => {
+  const {app} = setup(true);
+  const profile = app.profilePage();
+  assert.match(profile.textContent, /Навчання/);
+  assert.match(profile.textContent, /Підтримка/);
+  assert.doesNotMatch(profile.textContent, /Оформлення|Встановити PWA/);
+});
+
 test('admin mode switch remains visible in mobile topbar and profile',()=>{
   const {app}=setup(true,{open(){}});
   app.S.mode='student';app.S.data.me.is_admin=true;

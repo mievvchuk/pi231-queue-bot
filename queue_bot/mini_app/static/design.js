@@ -336,8 +336,6 @@ window.createPI231Design = function (H) {
         el('div',{},el('h2',{},name),el('p',{},'ПІ-231 · '+(isAdmin()?'Адміністратор':'Студент')),badge([glyph('shield-check'),' Telegram підтверджено'],'success'))),
       group('Навчання',settings('arrow-left-right','Обміни',S.data.swaps.length?'Запитів на обмін: '+S.data.swaps.length:'Запити на обмін місцями',()=>go('swaps')),
         settings('journal-bookmark','Мої пропозиції','Предмети та викладачі',()=>openFeature('proposals'))),
-      group('Застосунок',settings('palette','Оформлення','Тема, колір та анімації',appearance),
-        settings('phone','Встановити PWA','Додати на головний екран',async()=>toast(await window.PI231PWA?.install()||'Скористайся меню браузера → Встановити застосунок.'))),
       group('Підтримка',settings('question-circle','Допомога','Як користуватися застосунком',()=>go('help')),
         settings('chat-left-text','Звернення та відповіді','Повідомити про проблему',()=>openFeature('bugs'))),
       S.data.me.is_admin?card('profile-admin',el('h2',{},'Для адміністраторів'),

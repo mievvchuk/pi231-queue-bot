@@ -1819,7 +1819,6 @@
         btn("Допомога", () => openFeature("help"), "button secondary"),
       ),
       btn(initData ? "Повернутися до бота" : "До черг", () => initData ? tg?.close() : navigate('queues'), "button secondary"),
-      installCard(),
       !initData ? btn("Вийти з акаунта", async () => {
         try {
           const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: authHeaders() });
