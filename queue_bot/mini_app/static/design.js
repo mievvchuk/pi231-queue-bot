@@ -183,7 +183,7 @@ window.createPI231Design = function (H) {
         q.pair_plan?small(pairPlanText(q)):null),
       el('span',{class:'queue-row-bottom'},el('span',{},glyph('people'),q.count+' у черзі'),
         own?el('strong',{class:'queue-position'},'Місце №'+q.my_position):null,glyph('chevron-right')),
-    ],()=>openQueue(q.id),'card queue-row prototype-queue-row');
+    ],()=>openQueue(q.id),'card queue-row prototype-queue-row'+(own?' queue-row-with-position':''));
   }
   function queueSection(title, queues) {
     return el('section', {class: 'queue-section'}, el('h2', {}, title),

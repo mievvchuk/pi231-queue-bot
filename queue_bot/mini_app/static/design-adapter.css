@@ -310,8 +310,8 @@ button:active:not(:disabled) { transform:scale(.97); }
 .queue-row-bottom { border-top: 1px solid var(--border); padding-top: 9px; font-size: 12px; }
 .queue-row-bottom > span { display: inline-flex; gap: 6px; align-items: center; margin-right: auto; }
 .queue-position { background: var(--accent); color: var(--on-accent); padding: 3px 8px; border-radius: 7px; white-space: nowrap; }
-.make-admin .queue-list { gap: 8px; }
-.make-admin .queue-row.prototype-queue-row {
+:is(.make-admin, .make-queues) .queue-list { gap: 8px; }
+:is(.make-admin, .make-queues) .queue-row.prototype-queue-row {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: 'subject status' 'kind participants';
   gap: 4px 8px;
@@ -320,17 +320,25 @@ button:active:not(:disabled) { transform:scale(.97); }
   text-align: left;
   line-height: 1.35;
 }
-.make-admin .queue-row-top { display: contents; }
-.make-admin .queue-row-top > .badge { grid-area: status; align-self: start; justify-self: end; }
-.make-admin .queue-row-top > .muted { grid-area: kind; font-size: 12px; }
-.make-admin .queue-row-subject { grid-area: subject; gap: 2px; }
-.make-admin .queue-row-bottom {
+:is(.make-admin, .make-queues) .queue-row-top { display: contents; }
+:is(.make-admin, .make-queues) .queue-row-top > .badge { grid-area: status; align-self: start; justify-self: end; }
+:is(.make-admin, .make-queues) .queue-row-top > .muted { grid-area: kind; font-size: 12px; }
+:is(.make-admin, .make-queues) .queue-row-subject { grid-area: subject; gap: 2px; }
+:is(.make-admin, .make-queues) .queue-row-bottom {
   grid-area: participants;
   justify-self: end;
   border: 0;
   padding: 0;
   white-space: nowrap;
 }
+.make-queues .prototype-queue-row.queue-row-with-position {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-areas: 'subject subject status status' 'kind participants position arrow';
+}
+.queue-row-with-position .queue-row-bottom { display: contents; }
+.queue-row-with-position .queue-row-bottom > span { grid-area: participants; margin: 0; }
+.queue-row-with-position .queue-position { grid-area: position; font-size: 12px; }
+.queue-row-with-position .queue-row-bottom > .bi { grid-area: arrow; }
 .header-brand { display: grid; text-align: left; }
 .header-brand small { color: var(--muted); font-size: 11px; }
 .mobile-top .appearance-button { color: var(--text); background: var(--surface);
