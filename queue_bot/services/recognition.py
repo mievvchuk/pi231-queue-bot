@@ -286,6 +286,107 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
 # With this much output room the model copies the whole table and code picks the group's rows:
 # asked to find one group in a 60-row photo, Nemotron VL answered "no replacements" for a table that had them.
 ROW_FIELDS = ("group", "lessons", "replaced", "subject", "teacher", "room")
+NEMOTRON_PARSE_MODEL = "nvidia/nemotron-3.5-parse"
+NEMOTRON_PARSE_URL = f"https://ai.api.nvidia.com/v1/retrieval/{NEMOTRON_PARSE_MODEL}/parse"
+PARSE_LAYOUT_TAG = re.compile(r"<(?:[xy]_[\d.]+|class_[^<>]+)>")
+PARSE_TABLE = re.compile(r"\\begin\{tabular\}\{[^{}\n]+\}(.*?)\\end\{tabular\}", re.S)
+PARSE_SPAN = re.compile(r"\\multicolumn\{([1-6])\}\{[^{}]*\}\{(.*)\}", re.S)
+
+
+def _split_tabular(text, delimiter):
+    """Split LaTeX only outside braces so wrapped and merged cells stay intact."""
+    start, depth = 0, 0
+    for token in re.finditer(r"\\[\\&{}]|[{}&]", text):
+        value = token.group()
+        if depth == 0 and value == delimiter:
+            yield text[start:token.start()]
+            start = token.end()
+        elif value == '{':
+            depth += 1
+        elif value == '}':
+            depth -= 1
+    yield text[start:]
+
+
+def _parse_cell(text):
+    text = re.sub(r"\\multirow\{\d+\}\{[^{}]*\}\{(.*)\}", r"\1", text, flags=re.S)
+    text = re.sub(r"\\(?:textbf|textit|makecell)\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"\\(?:hline|cline\{[^{}]*\})\s*", "", text)
+    text = re.sub(r"\\(?:newline\b|\\)", " ", text).replace(r"\&", "&")
+    return " ".join(text.split())
+
+
+def parse_nemotron_page(content: str) -> dict:
+    content = PARSE_LAYOUT_TAG.sub("", content)
+    tables = list(PARSE_TABLE.finditer(content))
+    if not tables or len(tables) != content.count(r"\begin{tabular}"):
+        raise UnreadableTable("Nemotron Parse не повернув повну таблицю для одного з фото.")
+
+    header = PARSE_TABLE.sub("\n", content).replace("**", "")
+    notes = [line.strip() for line in header.splitlines() if line.strip()]
+    printed_week = re.search(r"(?im)^\s*[^\W\d_]+\s*[-–—]\s*(знаменник|чисельник)\s*[.)]?\s*$", header)
+    week = {"знаменник": "denominator", "чисельник": "numerator"}
+    rows = []
+    for table in tables:
+        for raw_row in _split_tabular(table[1], r"\\"):
+            cells = []
+            for raw_cell in _split_tabular(raw_row, "&"):
+                raw_cell = re.sub(r"\\(?:hline|cline\{[^{}]*\})\s*", "", raw_cell).strip()
+                span = PARSE_SPAN.fullmatch(raw_cell)
+                if span and span[1] == "6" and not cells:
+                    notes.append(_parse_cell(span[2]))
+                elif span:
+                    cells.extend([_parse_cell(span[2]), *([""] * (int(span[1]) - 1))])
+                else:
+                    cells.append(_parse_cell(raw_cell))
+            if not any(cells) or cells[0].casefold().strip("*") == "група":
+                continue
+            if len(cells) != len(ROW_FIELDS) or (cells[0] and not expand_groups(cells[0])):
+                raise UnreadableTable("Nemotron Parse не зміг однозначно прочитати стовпці таблиці замін.")
+            # A row without hours may be the second line of a wrapped group code.
+            if (not cells[1] and any(cells[2:])) or (cells[1] and not cells[3]):
+                raise UnreadableTable("Nemotron Parse не прочитав номер пари або предмет у таблиці замін.")
+            rows.append(dict(zip(ROW_FIELDS, cells)))
+
+    if not any(row["group"] and row["lessons"] for row in rows):
+        raise UnreadableTable("Nemotron Parse не знайшов рядків розкладу на одному з фото.")
+
+    # This endpoint has no confidence score. Use the existing structural acceptance threshold.
+    return {"rows": rows, "notes": notes, "dateText": header.strip(),
+            "headerWeekType": week[printed_week[1].casefold()] if printed_week else None,
+            "confidence": 0.8, "tableReadable": True}
+
+
+async def request_parse_page(session, image, api_key):
+    image = enlarge(image)
+    content_type = "image/png" if image.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+    if image.startswith(b"RIFF") and image[8:12] == b"WEBP":
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(BytesIO(image)) as source:
+            out = BytesIO()
+            source.convert("RGB").save(out, "JPEG", quality=95)
+            image = out.getvalue()
+    form = aiohttp.FormData()
+    form.add_field("document", image, filename="page.png" if content_type == "image/png" else "page.jpg",
+                   content_type=content_type)
+    form.add_field("options", json.dumps({"decoding": {"max_output_tokens": config.RECOGNITION_MAX_TOKENS}}),
+                   content_type="application/json")
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    try:
+        async with session.post(NEMOTRON_PARSE_URL, data=form, headers=headers) as response:
+            if response.status != 200:
+                log.warning("NVIDIA Parse API returned HTTP %s", response.status)
+                raise BotError(f"Nemotron Parse повернув HTTP {response.status}. Перевірте доступність API NVIDIA.")
+            body = await response.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+        log.warning("NVIDIA Parse API request failed: %s", type(error).__name__)
+        raise BotError("Не вдалося отримати відповідь від Nemotron Parse. Спробуйте пізніше.") from error
+    if (not isinstance(body, dict) or body.get("finish_reason") != "stop"
+            or not isinstance(body.get("content"), str) or not body["content"].strip()):
+        raise UnreadableTable("Nemotron Parse повернув порожню або неповну таблицю.")
+    return body["content"]
 
 
 def enlarge(image: bytes, target: int = 2400) -> bytes:
@@ -439,6 +540,13 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
     if not api_key.startswith("nvapi-"):
         raise BotError("⚠️ Для розпізнавання замін потрібен ключ NVIDIA.")
     url, model_name = config.NVIDIA_API_URL, config.NVIDIA_MODEL
+    if model_name == NEMOTRON_PARSE_MODEL:
+        timeout = aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            pages = [parse_nemotron_page(await request_parse_page(session, image, api_key)) for image in images]
+        result = _merge_album_pages(pages, allow_empty=allow_empty)
+        result["noReplacements"] = True  # _parse_result also requires zero matching rows.
+        return result
     originals = images
     images = [enlarge(part) for part in images]
     rows_rule = (

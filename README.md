@@ -190,7 +190,7 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET` | Optional Telegram Login credentials for browser/PWA access; both required together with `MINI_APP_URL` |
 | `NVIDIA_API_KEY` | NVIDIA key for image recognition. Existing `RECOGNITION_API_KEY` values with the `nvapi-` prefix also work. |
 | `RECOGNITION_PROVIDER` | Optional. Set `disabled` to turn off recognition or `nvidia` to require an NVIDIA key. |
-| `NVIDIA_MODEL`, `NVIDIA_API_URL` | NVIDIA vision model and API endpoint. |
+| `NVIDIA_MODEL`, `NVIDIA_API_URL` | NVIDIA vision model and chat-completions endpoint. Set `NVIDIA_MODEL=nvidia/nemotron-3.5-parse` to use the NVIDIA document parsing endpoint with the existing key. |
 | `RECOGNITION_TIMEOUT_SECONDS` | Recognition timeout (default: 120 seconds for NVIDIA, 45 otherwise) |
 | `HTTP_HOST`, `PORT` | Web server binding (defaults: `0.0.0.0`, `8080`) |
 | `LOG_LEVEL` | Logging level (default: `INFO`) |
