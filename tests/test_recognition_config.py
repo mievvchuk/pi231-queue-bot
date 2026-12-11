@@ -6,6 +6,49 @@ from queue_bot.services.errors import BotError
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('statuses, delays', [
+    ([503, 200], [2]),
+    ([502, 503, 503], [2, 4]),
+    ([401], []),
+])
+async def test_nvidia_retries_only_temporary_http_errors(monkeypatch, statuses, delays):
+    monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
+    monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')
+    monkeypatch.setattr(config, 'NVIDIA_API_URL', 'https://example.invalid/vision')
+    sleep = AsyncMock()
+    monkeypatch.setattr(recognition.asyncio, 'sleep', sleep)
+    content = (
+        '{"date":"2026-10-26","confidence":0.99,"replacements":'
+        '[{"group":"ПІ-231","lessonNumber":1,"newSubject":"Тест"}]}'
+    )
+    contexts = []
+    for status in statuses:
+        response = MagicMock(status=status)
+        response.json = AsyncMock(return_value={'choices': [{'message': {'content': content}}]})
+        context = MagicMock()
+        context.__aenter__ = AsyncMock(return_value=response)
+        contexts.append(context)
+    session = MagicMock()
+    session.post.side_effect = contexts
+    session_context = MagicMock()
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    monkeypatch.setattr(recognition.aiohttp, 'ClientSession', lambda: session_context)
+
+    if statuses[-1] == 200:
+        result = await recognition.recognize_replacements_from_image(b'offline-test')
+        assert result['replacements'][0]['new_subject'] == 'Тест'
+    else:
+        hint = 'сервіс розпізнавання тимчасово недоступний' if delays else 'ключ NVIDIA недійсний'
+        with pytest.raises(BotError, match=hint) as error:
+            await recognition.recognize_replacements_from_image(b'offline-test')
+        assert type(error.value) is BotError  # The channel importer retries this post on a later poll.
+        assert 'чіткіше фото' not in str(error.value)
+    assert session.post.call_count == len(statuses)
+    assert all(call == session.post.call_args_list[0] for call in session.post.call_args_list)
+    assert [call.args[0] for call in sleep.await_args_list] == delays
+
+
+@pytest.mark.asyncio
 async def test_recognition_uses_configured_provider_model_endpoint_and_timeout(monkeypatch):
     monkeypatch.setattr(config, 'RECOGNITION_API_KEY', 'nvapi-test')
     monkeypatch.setattr(config, 'RECOGNITION_PROVIDER', 'nvidia')

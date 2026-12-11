@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import logging
@@ -381,38 +382,51 @@ def _merge_album_pages(pages, *, allow_empty):
 
 
 async def _request_vision(url, headers, payload, model_name):
+    transient_statuses = {500, 502, 503, 504}
+    timeout = aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)) as resp:
-                if resp.status != 200:
-                    log.error("NVIDIA vision API returned HTTP %s", resp.status)
-                    reasons = {
-                        401: "ключ NVIDIA недійсний або видалений",
-                        403: "ключу заборонено доступ до цієї моделі",
-                        404: f"модель {model_name} не знайдено — перевірте NVIDIA_MODEL",
-                        410: f"модель {model_name} знято з NVIDIA — вкажіть актуальну в NVIDIA_MODEL",
-                        429: "перевищено ліміт запитів, повторю пізніше",
-                    }
-                    reason = reasons.get(resp.status, "спробуйте пізніше або надішліть чіткіше фото")
-                    raise BotError(f"Помилка NVIDIA API ({resp.status}): {reason}.")
-                data = await resp.json()
-                choice = data["choices"][0]
-                content = choice["message"].get("content")
-                if not content:
-                    log.error("NVIDIA returned no content (finish_reason=%s, reasoning=%s chars)",
-                              choice.get("finish_reason"), len(choice["message"].get("reasoning_content") or ""))
-                    hint = ("модель витратила весь ліміт RECOGNITION_MAX_TOKENS на міркування — збільште його "
-                            "або оберіть модель без режиму міркування" if choice.get("finish_reason") == "length"
-                            else "модель повернула порожню відповідь")
-                    raise BotError(f"NVIDIA не повернув таблицю: {hint}.")
-                if choice.get("finish_reason") == "length":
-                    raise UnreadableTable(f"NVIDIA обірвав таблицю на ліміті відповіді. Збільште RECOGNITION_MAX_TOKENS.")
-                # Without JSON mode some models wrap the answer in ```json fences.
-                fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.DOTALL)
-                try:
-                    return json.loads(fenced[1] if fenced else content)
-                except json.JSONDecodeError as error:
-                    raise UnreadableTable(f"NVIDIA повернув неповну або некоректну таблицю.") from error
+            for delay in (2, 4, None):
+                async with session.post(url, headers=headers, json=payload, timeout=timeout) as resp:
+                    status = resp.status
+                    if status == 200:
+                        data = await resp.json()
+                        break
+                    if status not in transient_statuses or delay is None:
+                        log.error("NVIDIA vision API returned HTTP %s (model=%s)", status, model_name)
+                        reasons = {
+                            401: "ключ NVIDIA недійсний або видалений",
+                            403: "ключу заборонено доступ до цієї моделі",
+                            404: f"модель {model_name} не знайдено — перевірте NVIDIA_MODEL",
+                            410: f"модель {model_name} знято з NVIDIA — вкажіть актуальну в NVIDIA_MODEL",
+                            429: "перевищено ліміт запитів, повторю пізніше",
+                        }
+                        if status in transient_statuses:
+                            reason = "сервіс розпізнавання тимчасово недоступний. Спробуйте пізніше"
+                        else:
+                            reason = reasons.get(status, "спробуйте пізніше або надішліть чіткіше фото")
+                        raise BotError(f"Помилка NVIDIA API ({status}): {reason}.")
+                log.warning("NVIDIA vision API returned HTTP %s (model=%s); retrying in %s s",
+                            status, model_name, delay)
+                await asyncio.sleep(delay)
+
+        choice = data["choices"][0]
+        content = choice["message"].get("content")
+        if not content:
+            log.error("NVIDIA returned no content (finish_reason=%s, reasoning=%s chars)",
+                      choice.get("finish_reason"), len(choice["message"].get("reasoning_content") or ""))
+            hint = ("модель витратила весь ліміт RECOGNITION_MAX_TOKENS на міркування — збільште його "
+                    "або оберіть модель без режиму міркування" if choice.get("finish_reason") == "length"
+                    else "модель повернула порожню відповідь")
+            raise BotError(f"NVIDIA не повернув таблицю: {hint}.")
+        if choice.get("finish_reason") == "length":
+            raise UnreadableTable(f"NVIDIA обірвав таблицю на ліміті відповіді. Збільште RECOGNITION_MAX_TOKENS.")
+        # Without JSON mode some models wrap the answer in ```json fences.
+        fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", content, re.DOTALL)
+        try:
+            return json.loads(fenced[1] if fenced else content)
+        except json.JSONDecodeError as error:
+            raise UnreadableTable(f"NVIDIA повернув неповну або некоректну таблицю.") from error
     except BotError:
         raise
     except Exception as e:
