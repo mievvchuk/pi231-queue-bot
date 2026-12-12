@@ -141,8 +141,8 @@ window.createPI231Design = function (H) {
       quickQueue(),
       el('div',{class:'home-overview'},
         card('home-lesson',
-          el('p',{class:'home-lesson-label'},lesson?.ongoing?'Пара триває':'Найближча пара'),
-          lesson?el('div',{class:'home-lesson-time'},el('strong',{},lesson.startTime),el('span',{},'— '+lesson.endTime)):null,
+          el('p',{class:'home-lesson-label'},lesson?.exam_time?'Екзамен':lesson?.ongoing?'Пара триває':'Найближча пара'),
+          lesson?el('div',{class:'home-lesson-time'},el('strong',{},lesson.startTime),lesson.exam_time?null:el('span',{},'— '+lesson.endTime)):null,
           el('h2',{},lesson?lessonNames(lesson.lessons):'Немає запланованих пар'),
           lesson?el('div',{class:'home-lesson-meta'},
             el('span',{},glyph('calendar3'),lesson.date===S.data.today?'Сьогодні, '+lessonDay:lessonDay),
@@ -162,8 +162,8 @@ window.createPI231Design = function (H) {
         todaySlots.length?todaySlots.map(slot=>{
           const room=lessonRooms(slot.lessons).join(' / ');
           const isNext=lesson?.date===S.data.today && pair===slot.number;
-          return el('div',{class:'home-class'},el('span',{class:'home-class-number'},slot.number),
-            el('div',{},el('strong',{},lessonNames(slot.lessons)),small([slot.startTime+'–'+slot.endTime,room?'Ауд. '+room:null].filter(Boolean).join(' · '))),
+          return el('div',{class:'home-class'},el('span',{class:'home-class-number'},slot.exam_time?glyph('clock'):slot.number),
+            el('div',{},el('strong',{},lessonNames(slot.lessons)),small([slot.exam_time||slot.startTime+'–'+slot.endTime,room?'Ауд. '+room:null].filter(Boolean).join(' · '))),
             isNext?badge(lesson.ongoing?'Триває':'Наступна','success')
               :slot.lessons.every(item=>cancelledLesson(item.subject))?badge('Скасовано','danger')
               :slot.lessons.some(item=>item.is_replacement)?badge('Заміна','warning'):null);
@@ -473,6 +473,7 @@ window.createPI231Design = function (H) {
     const active=upcoming?.ongoing && date===upcoming.date && (upcoming.number??upcoming.pair)===slot.number;
     const state=!lessons.length?' lesson-empty':cancelled?' lesson-cancelled':lessons.some(item=>item.is_replacement)?' lesson-changed':'';
     return el('article',{class:'lesson-row'+state},
+      slot.exam_time?el('div',{class:'lesson-time'},el('b',{},slot.exam_time)):
       el('div',{class:'lesson-time'},el('strong',{},slot.number),
         slot.startTime&&slot.endTime?el('span',{},slot.startTime+'–'+slot.endTime):null),
       el('div',{class:'lesson-card'},lessons.length?lessons.map(l=>{

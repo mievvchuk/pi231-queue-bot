@@ -515,6 +515,7 @@ class PGConnectionWrapper:
             cur.execute("ALTER TABLE queue_entries ADD COLUMN IF NOT EXISTS swap_wish TEXT DEFAULT NULL;")
             cur.execute("ALTER TABLE replacements ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;")
             cur.execute("ALTER TABLE replacements ADD COLUMN IF NOT EXISTS source_note TEXT;")
+            cur.execute("ALTER TABLE replacements ADD COLUMN IF NOT EXISTS exam_time TEXT;")
             cur.execute("DROP INDEX IF EXISTS ux_one_unfinished_session;")
             cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_one_unfinished_session
                 ON queue_sessions (subject_id, teacher_id, queue_type)
@@ -604,6 +605,8 @@ def connect(db_target: str):
         conn.execute('ALTER TABLE working_saturdays ADD COLUMN pairs_count INTEGER')
     if 'source_note' not in {row[1] for row in conn.execute('PRAGMA table_info(replacements)')}:
         conn.execute('ALTER TABLE replacements ADD COLUMN source_note TEXT')
+    if 'exam_time' not in {row[1] for row in conn.execute('PRAGMA table_info(replacements)')}:
+        conn.execute('ALTER TABLE replacements ADD COLUMN exam_time TEXT')
     journal_columns = {row[1] for row in conn.execute('PRAGMA table_info(journal_cells)')}
     if journal_columns and 'deleted_at' not in journal_columns:
         conn.execute('ALTER TABLE journal_cells ADD COLUMN deleted_at TEXT')

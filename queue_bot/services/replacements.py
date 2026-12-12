@@ -1,9 +1,51 @@
 import html
+import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from queue_bot import config
 from queue_bot.services.errors import BotError
 UK_TZ = ZoneInfo(config.TIMEZONE)
+
+
+def is_exam(subject):
+    return bool(re.search(r"\b(?:екзамен|іспит|екз)\b", str(subject), re.I))
+
+
+def exam_slot(value):
+    """Keep the printed time. Off-bell exams have their own internal slot."""
+    from queue_bot.services.schedule import PAIR_TIMES
+    match = re.fullmatch(r"([01]?\d|2[0-3])\s*:\s*([0-5]\d)", str(value).strip())
+    if not match:
+        raise BotError("Вкажіть час екзамену у форматі 8:30.")
+    hour, minute = map(int, match.groups())
+    clock = f"{hour:02d}:{minute:02d}"
+    number = next((n for n, (start, _) in PAIR_TIMES.items() if start == clock),
+                  11 + hour * 60 + minute)
+    return number, clock
+
+
+def exam_time(item):
+    from queue_bot.services.schedule import PAIR_TIMES
+    if not is_exam(item.get("new_subject")):
+        return None
+    if item.get("exam_time"):
+        return exam_slot(item["exam_time"])[1]
+    # Older drafts only kept the bell number.
+    return PAIR_TIMES.get(item.get("lesson_number"), (None,))[0]
+
+
+def display_entry(item):
+    subject = str(item.get("new_subject") or "Без предмета")[:120]
+    clock = exam_time(item)
+    if clock:
+        return f"{subject} · {clock.removeprefix('0')}"
+    return f"{item.get('lesson_number') or '—'} пара · {subject}"
+
+
+def time_order(item):
+    from queue_bot.services.schedule import PAIR_TIMES
+    number = int(item.get("lesson_number") or 0)
+    return exam_time(item) or PAIR_TIMES.get(number, ("99:99",))[0], number
 
 
 def get_today_key() -> str:
@@ -27,10 +69,15 @@ def validate_review(day: str, items: list[dict]) -> None:
     for item in items:
         number = item.get("lesson_number")
         subject = (item.get("new_subject") or "").strip()
-        if type(number) is not int or not 1 <= number <= 10 or not subject:
+        clock = exam_time(item)
+        if clock and exam_slot(clock)[0] != number:
+            raise BotError("Перевірте час екзамену.")
+        if type(number) is not int or not (clock or 1 <= number <= 10) or not subject:
             raise BotError("Для кожної заміни вкажіть номер пари від 1 до 10 і предмет.")
         key = (number, subject.casefold())
         if key in seen:
+            if clock:
+                raise BotError(f"Екзамен о {clock} повторюється. Перевірте список замін.")
             raise BotError(f"{number} пара повторюється з тим самим предметом. Перевірте список замін.")
         seen.add(key)
 
@@ -49,7 +96,8 @@ def format_review(day: str, items: list[dict]) -> str:
     for item in items:
         subject = html.escape((item.get("new_subject") or "Без предмета")[:120])
         number = html.escape(str(item.get("lesson_number") or "—"))
-        line = f"<b>{number} пара</b> · {subject}"
+        line = (f"<b>{html.escape(display_entry(item))}</b>" if exam_time(item)
+                else f"<b>{number} пара</b> · {subject}")
         details = [item.get("teacher"), f"ауд. {item['room']}" if item.get("room") else None,
                    f"замість {item['old_subject']}" if item.get("old_subject") else None]
         lines.append(line + "".join(f" · {html.escape(str(value)[:65])}" for value in details if value))
@@ -80,7 +128,10 @@ def get_replacements(conn, date: str | None = None, group_name: str = "ПІ-231"
             (group_name, first_day),
         ).fetchall()
 
-    return [dict(r) for r in rows]
+    items = [dict(r) for r in rows]
+    for item in items:
+        item['exam_time'] = exam_time(item)
+    return sorted(items, key=lambda item: (item["date"], time_order(item)))
 
 
 def get_archived_replacements(conn, group_name: str = "ПІ-231", limit: int = 30) -> list[dict]:
@@ -115,13 +166,14 @@ def save_replacement(conn, item: dict, auto_archive_previous: bool = True) -> bo
 
     conn.execute(
         """INSERT INTO replacements 
-           (date, group_name, lesson_number, old_subject, new_subject, teacher, room, source_note, is_archived)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE)
+           (date, group_name, lesson_number, old_subject, new_subject, teacher, room, source_note, exam_time, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE)
            ON CONFLICT (date, group_name, lesson_number, new_subject) DO UPDATE
            SET old_subject = excluded.old_subject,
                teacher = excluded.teacher,
                room = excluded.room,
                source_note = excluded.source_note,
+               exam_time = excluded.exam_time,
                is_archived = FALSE""",
         (
             date_val,
@@ -132,6 +184,7 @@ def save_replacement(conn, item: dict, auto_archive_previous: bool = True) -> bo
             item.get("teacher"),
             item.get("room"),
             item.get("source_note"),
+            exam_time(item),
         ),
     )
     return True
@@ -152,11 +205,13 @@ def format_replacement(item: dict) -> str:
     teacher = html.escape(item["teacher"]) if item.get("teacher") else "<i>не вказано</i>"
     room = html.escape(item["room"]) if item.get("room") else "<i>не вказано</i>"
     grp = html.escape(item.get("group_name") or item.get("group", "ПІ-231"))
+    clock = exam_time(item)
+    when = f"<b>Час:</b> {clock}" if clock else f"<b>Пара:</b> №{item['lesson_number']}"
 
     return (
         f"📅 <b>Дата:</b> <code>{item['date']}</code>\n"
         f"👥 <b>Група:</b> {grp}\n"
-        f"⏰ <b>Пара:</b> №{item['lesson_number']}\n\n"
+        f"⏰ {when}\n\n"
         f"❌ <b>Було:</b> {old_s}\n"
         f"✅ <b>Стало:</b> <b>{new_s}</b>\n"
         f"👨‍🏫 <b>Викладач:</b> {teacher}\n"
@@ -168,17 +223,23 @@ def format_replacement(item: dict) -> str:
 def format_replacements_broadcast(items: list[dict], date_str: str) -> str:
     """Форматує гарне спільне повідомлення для автоматичної розсилки всій групі."""
     lines = [
-        "📢 <b>Увага! Опубліковано заміни пар</b>",
+        ("📢 <b>Увага! Опубліковано заміни</b>" if any(exam_time(it) for it in items)
+         else "📢 <b>Увага! Опубліковано заміни пар</b>"),
         f"📅 <b>Дата:</b> <code>{date_str}</code>\n",
     ]
-    sorted_items = sorted(items, key=lambda x: int(x.get("lesson_number") or 0))
+    sorted_items = sorted(items, key=time_order)
     for it in sorted_items:
         old_s = html.escape(it["old_subject"]) if it.get("old_subject") else "—"
         new_s = html.escape(it["new_subject"])
         teacher = html.escape(it["teacher"]) if it.get("teacher") else ""
         room = f" (ауд. {html.escape(it['room'])})" if it.get("room") else ""
-        teacher_part = f" — {teacher}{room}" if (teacher or room) else ""
-        lines.append(f"⏰ <b>{it.get('lesson_number')} пара:</b> <b>{new_s}</b>{teacher_part}")
+        if exam_time(it):
+            details = [teacher, f"ауд. {html.escape(it['room'])}" if it.get('room') else ""]
+            lines.append(f"⏰ <b>{html.escape(display_entry(it))}</b>" +
+                         "".join(f" · {value}" for value in details if value))
+        else:
+            teacher_part = f" — {teacher}{room}" if (teacher or room) else ""
+            lines.append(f"⏰ <b>{it.get('lesson_number')} пара:</b> <b>{new_s}</b>{teacher_part}")
         if old_s and old_s != "—":
             lines.append(f"   <i>(замість: {old_s})</i>")
         lines.append("")

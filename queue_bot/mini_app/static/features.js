@@ -952,7 +952,7 @@ window.createPI231Features = function (H) {
         type: "date",
         value: item.date || draft.date || "",
       });
-      const lesson = input({
+      const lesson = item.exam_time ? input({ type: "time", value: item.exam_time }) : input({
         type: "number",
         min: 1,
         max: 10,
@@ -990,7 +990,7 @@ window.createPI231Features = function (H) {
         view: card(
           keep.view,
           field("Дата", date),
-          field("Номер пари", lesson),
+          field(item.exam_time ? "Час екзамену" : "Номер пари", lesson),
           field("Замість предмета", oldSubject),
           field("Новий предмет", subject),
           field("Викладач", teacher),
@@ -1013,7 +1013,7 @@ window.createPI231Features = function (H) {
               items: selected.map((f) => ({
                 ...f.item,
                 date: f.date.value,
-                lesson_number: Number(f.lesson.value),
+                ...(f.item.exam_time ? {exam_time: f.lesson.value} : {lesson_number: Number(f.lesson.value)}),
                 new_subject: f.subject.value.trim(),
                 old_subject: f.oldSubject.value.trim(),
                 teacher: f.teacher.value.trim(),
@@ -1042,9 +1042,9 @@ window.createPI231Features = function (H) {
       small(
         [
           item.date,
-          item.lesson_number && "Пара " + item.lesson_number,
+          item.exam_time || (item.lesson_number && "Пара " + item.lesson_number),
           item.teacher,
-          item.room,
+          item.room && "ауд. " + item.room,
         ]
           .filter(Boolean)
           .join(" · "),

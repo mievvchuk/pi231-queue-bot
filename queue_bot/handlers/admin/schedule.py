@@ -54,6 +54,9 @@ def format_saturday_pairs(lessons: list[dict]) -> str:
     for number, items in sorted(by_number.items()):
         time_part = f" ({items[0]['startTime']}–{items[0]['endTime']})" if items[0].get('startTime') else ""
         subjects = " / ".join(html.escape(i.get('subject', '')) for i in items)
+        if items[0].get('exam_time'):
+            lines.append(f"⏰ <b>{html.escape(items[0]['exam_time'])}</b> — {subjects}")
+            continue
         lines.append(f"⏰ <b>{number} пара</b>{time_part} — {subjects}")
     return "\n".join(lines) + "\n" if lines else ""
 

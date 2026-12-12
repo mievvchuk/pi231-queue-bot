@@ -253,6 +253,23 @@ test("leaving a pending schedule ignores its later failure", async () => {
   assert.ok(!app.S.fatal);
 });
 
+for (const design of [false, true]) test('exam shows start time without a pair number, design='+design, async () => {
+  const {app, context, root} = setup(design);
+  const slot = {number: 566, startTime: '09:15', endTime: '', exam_time: '09:15',
+    lessons: [{subject: 'КПЗ екзамен', teacher: 'Шулькін', room: '243а', is_replacement: true}]};
+  app.S.data.next_lesson = {...slot, date: app.S.data.today};
+  app.S.data.today_slots = [slot];
+  context.fetch = async () => result({...schedule(app.S.data.today), slots: [slot]});
+  await app.loadSchedule(app.S.data.today);
+  for (const text of [root.textContent, app.homePage().textContent]) {
+    assert.match(text, /09:15/);
+    assert.match(text, /КПЗ екзамен/);
+    assert.doesNotMatch(text, /566|09:15–|Найближча пара/i);
+  }
+  assert.match(root.textContent, /Шулькін/);
+  assert.match(root.textContent, /243а/);
+});
+
 test("week schedule uses seven real dates and five timed slots per loaded day", async () => {
   const { app, context, root } = setup();
   const requested = [];

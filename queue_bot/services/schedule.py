@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from queue_bot import config
-from queue_bot.services.replacements import get_replacements
+from queue_bot.services.replacements import exam_time, get_replacements
 from queue_bot.storage.database import transaction
 
 log = logging.getLogger(__name__)
@@ -28,10 +28,12 @@ PAIR_TIMES = {
 def get_day_slots(lessons: list[dict]) -> list[dict]:
     """Display slots are separate from actual lessons; gaps never invent classes."""
     numbers = sorted(set(PAIR_TIMES) | {int(item['number']) for item in lessons})
-    return [{'number': number, 'startTime': PAIR_TIMES.get(number, ('', ''))[0],
-             'endTime': PAIR_TIMES.get(number, ('', ''))[1],
+    exams = {item['number']: item['exam_time'] for item in lessons if item.get('exam_time')}
+    return [{'number': number, 'startTime': exams.get(number) or PAIR_TIMES.get(number, ('', ''))[0],
+             **({'exam_time': exams[number]} if number in exams else {}),
+             'endTime': '' if number in exams else PAIR_TIMES.get(number, ('', ''))[1],
              'lessons': [item for item in lessons if int(item['number']) == number]}
-            for number in numbers]
+            for number in sorted(numbers, key=lambda n: exams.get(n) or PAIR_TIMES.get(n, ('99:99',))[0])]
 
 DAY_KEYS = [
     "monday",
@@ -198,8 +200,12 @@ def get_upcoming_lesson(conn, schedule_data, *, now=None, group_name=None, today
             lessons = today_lessons
         else:
             lessons, _ = get_actual_schedule(conn, schedule_data, target, group_name or config.STUDENT_GROUP, now=now)
-        for number in sorted({item['number'] for item in lessons}):
-            start, end = PAIR_TIMES.get(number, ('', ''))
+        for slot in get_day_slots(lessons):
+            number, start, end = slot['number'], slot['startTime'], slot['endTime']
+            if slot.get('exam_time'):
+                if target == now.date() and start < now.strftime('%H:%M'):
+                    continue
+                return dict(slot, date=target.isoformat(), ongoing=False, endTime='')
             if not start or not end:
                 continue
             if target == now.date() and end <= now.strftime('%H:%M'):
@@ -315,6 +321,8 @@ def get_actual_schedule(conn, schedule_data: dict, dt: date, group_name: str = "
         completed = {key: plan for key, plan in plans.items() if plan['remaining'] == 0}
 
         def visible(lesson):
+            if lesson.get('exam_time'):
+                return True
             plan = completed.get(subject_name(lesson['subject']))
             if plan is None:
                 return True
@@ -370,7 +378,11 @@ def _apply_replacements(base, replacements):
                 "note": rep.get("source_note") or "",
             })
 
-    actual_lessons.sort(key=lambda x: x.get("number", 0))
+    for lesson in actual_lessons:
+        rep = rep_map.get(lesson['number'])
+        if rep and (clock := exam_time(rep)):
+            lesson.update(exam_time=clock, startTime=clock, endTime='')
+    actual_lessons.sort(key=lambda x: x.get('exam_time') or PAIR_TIMES.get(x['number'], ('99:99',))[0])
     return actual_lessons
 
 
@@ -407,7 +419,7 @@ def _subject_slots(lessons, day):
     slots = {}
     for lesson in lessons:
         subject = lesson["subject"]
-        if is_scheduled_subject(subject):
+        if not lesson.get('exam_time') and is_scheduled_subject(subject):
             start = time.max
             with suppress(ValueError):
                 start = time.fromisoformat(lesson["startTime"]).replace(tzinfo=None)
@@ -631,7 +643,8 @@ def _format_lesson(l: dict) -> str:
     lines = []
     time_part = f" ({l['startTime']}–{l['endTime']})" if l.get("startTime") and l.get("endTime") else ""
     badge = " ⚠️ <b>[ЗАМІНА]</b>" if l.get("is_replacement") else ""
-    lines.append(f"⏰ <b>{l['number']} пара</b>{time_part}{badge}")
+    when = l.get('exam_time') or f"{l['number']} пара"
+    lines.append(f"⏰ <b>{html.escape(when)}</b>{time_part}{badge}")
     lines.append(f"📚 <b>{html.escape(l.get('subject', ''))}</b>")
 
     if l.get("teachers_raw"):

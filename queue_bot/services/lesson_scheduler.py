@@ -133,6 +133,8 @@ def sync_schedule(conn, subjects, *, now=None, schedule_data=None):
     sessions = queues.list_sessions(conn, ('open', 'closed'))
     matching_by_queue = {}
     for lesson in lessons:
+        if lesson.get('exam_time'):
+            continue
         times = slot_times(local.date(), lesson)
         if not times or not times[0] <= now < times[1]:
             continue
