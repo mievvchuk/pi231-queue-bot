@@ -70,8 +70,11 @@ def replacement_item(item):
     if not isinstance(item, dict):
         raise BotError('Некоректний рядок заміни.')
     result = {'date': iso_date(item.get('date')), 'group_name': config.STUDENT_GROUP,
-              'lesson_number': integer(item.get('lesson_number'), maximum=10),
               'new_subject': text(item.get('new_subject'), 200)}
+    if item.get('exam_time') and replacements.is_exam(result['new_subject']):
+        result['lesson_number'], result['exam_time'] = replacements.exam_slot(item['exam_time'])
+    else:
+        result['lesson_number'] = integer(item.get('lesson_number'), maximum=10)
     for key in ('old_subject', 'teacher', 'room', 'source_note'):
         result[key] = text(item[key], 500) if item.get(key) is not None and item[key] != '' else None
     return result
@@ -151,7 +154,7 @@ async def manage(request):
         if section == 'replacements':
             if request.query.get('format') == 'schedule':
                 return web.json_response(schedule.read_schedule(conn), headers={'Content-Disposition': 'attachment; filename="schedule.json"'})
-            keys = ('date', 'lesson_number', 'old_subject', 'new_subject', 'teacher', 'room')
+            keys = ('date', 'lesson_number', 'old_subject', 'new_subject', 'teacher', 'room', 'exam_time')
             project = lambda rows: [{k: row.get(k) for k in keys} for row in rows]
             from queue_bot.services.channel_import import confirmed_results, format_no_replacements
             confirmed = [dict(date=item['date'], no_replacements=not item['replacements'],

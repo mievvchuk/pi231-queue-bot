@@ -424,11 +424,11 @@ async def edit_replacement_draft(callback: CallbackQuery, state: FSMContext, con
 
     if action == "rec_ed":
         pair_buttons = [[(
-            f"{item['lesson_number']} пара · {item['new_subject'][:32]}",
+            replacements.display_entry(item)[:60],
             f"rec_it:{token}:{idx}",
         )] for idx, item in enumerate(draft.items)]
-        text = "Оберіть пару для виправлення."
-        markup = _replacement_markup(*pair_buttons, [("➕ Додати пару", f"rec_add:{token}")], back)
+        text = "Оберіть заміну для виправлення."
+        markup = _replacement_markup(*pair_buttons, [("➕ Додати заміну", f"rec_add:{token}")], back)
     elif action == "rec_date":
         today = replacements.get_today_key()
         next_day = working_days.get_next_working_day(conn).isoformat()
@@ -462,16 +462,20 @@ async def edit_replacement_draft(callback: CallbackQuery, state: FSMContext, con
             text, markup = render_main_preview(token, draft)
         else:
             item = draft.items[index] if index is not None else None
-            fields = ("lesson_number", "new_subject", "teacher", "room", "old_subject")
-            example = " | ".join(str(item.get(field) or "-") for field in fields) if item else "2 | Назва предмета"
+            fields = ("new_subject", "teacher", "room", "old_subject")
+            example = "2 | Назва предмета"
+            if item:
+                when = replacements.exam_time(item) or str(item['lesson_number'])
+                example = " | ".join([when] + [str(item.get(field) or "-") for field in fields])
             text = (
-                "<b>Додати пару</b>" if item is None else "<b>Виправити пару</b>"
+                "<b>Додати заміну</b>" if item is None else "<b>Виправити заміну</b>"
             ) + (
-                "\n\nНадішліть номер пари й предмет через <code>|</code>. За потреби додайте викладача, "
+                "\n\nНадішліть номер пари або час екзамену й предмет через <code>|</code>. "
+                "Наприклад, <code>8:30 | КПЗ екзамен | Шулькін | 243а</code>. За потреби додайте викладача, "
                 "аудиторію та попередній предмет у цьому порядку. Щоб очистити поле, введіть тире.\n\n"
                 f"<code>{html.escape(example)}</code>"
             )
-            remove = [[("Видалити пару", f"rec_del:{token}:{index}")]] if item else []
+            remove = [[("Видалити заміну", f"rec_del:{token}:{index}")]] if item else []
             markup = _replacement_markup(*remove, back)
             await state.set_state(EditReplacementState.waiting_for_value)
             await state.update_data(token=token, message_id=callback.message.message_id, edit_pair=True,
@@ -503,12 +507,19 @@ async def process_field_value_text(message: Message, state: FSMContext, conn):
                 if index is not None and (index >= len(draft.items) or draft.items[index] != previous):
                     raise BotError("Цю пару вже змінено. Відкрийте її знову.")
                 fields = [part.strip() for part in value.split("|")]
-                if not 2 <= len(fields) <= 5 or not re.fullmatch(r"[1-9]|10", fields[0]):
+                if not 2 <= len(fields) <= 5:
                     raise BotError("Введіть номер пари від 1 до 10 і назву у форматі «2 | Архітектура».")
                 number, subject = fields[:2]
                 if not subject or subject == "-" or any(len(part) > 200 for part in fields[1:]):
                     raise BotError("Вкажіть предмет. Кожне текстове поле має містити до 200 символів.")
-                item = dict(previous or {}, lesson_number=int(number), new_subject=recognition.expand_subject(subject))
+                item = dict(previous or {}, new_subject=recognition.expand_subject(subject))
+                item.pop("exam_time", None)
+                if replacements.is_exam(subject) and ":" in number:
+                    item["lesson_number"], item["exam_time"] = replacements.exam_slot(number)
+                elif re.fullmatch(r"[1-9]|10", number):
+                    item["lesson_number"] = int(number)
+                else:
+                    raise BotError("Введіть номер пари від 1 до 10 або час екзамену, наприклад «8:30 | КПЗ екзамен».")
                 for field, part in zip(("teacher", "room", "old_subject"), fields[2:]):
                     value = "" if part == "-" else part
                     if field == "teacher":

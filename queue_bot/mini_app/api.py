@@ -335,7 +335,7 @@ async def timetable(request):
                           if confirmed and not replacements and not confirmed[0]['replacements'] else None)
     # Expose timetable fields only, not DB metadata (PG created_at is a datetime).
     public_replacements = [{key: item.get(key) for key in
-        ('date', 'lesson_number', 'old_subject', 'new_subject', 'teacher', 'room')}
+        ('date', 'lesson_number', 'old_subject', 'new_subject', 'teacher', 'room', 'exam_time')}
         for item in replacements]
     return web.json_response({'date': dt.isoformat(), 'day': schedule.DAY_NAMES_UK[schedule.DAY_KEYS[dt.weekday()]],
         'week_type': (working_day.get('week_type') if working_day else None) or schedule.get_week_type(dt),

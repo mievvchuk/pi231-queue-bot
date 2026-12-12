@@ -135,7 +135,9 @@ def rows_to_replacements(rows: list[dict], group_name: str) -> list[dict]:
             current = expand_groups(cell)
         if target not in current:
             continue
-        pairs = lesson_pairs(row.get("lessons"))
+        hours = str(row.get("lessons") or "")
+        exam = replacements.is_exam(row.get("subject")) and ":" in hours
+        pairs = [replacements.exam_slot(hours)[0]] if exam else lesson_pairs(hours)
         if not pairs:
             raise BotError(f"Не вдалося прочитати номер пари «{row.get('lessons')}» для {group_name}. Внесіть заміну вручну.")
         subject = row.get("subject")
@@ -143,6 +145,7 @@ def rows_to_replacements(rows: list[dict], group_name: str) -> list[dict]:
             subject = "Немає пари"  # a removed pair is written the same way whatever the photo said
         for pair in pairs:
             picked.append({"group": group_name, "lessonNumber": pair, "newSubject": subject,
+                           **({"lessons": hours} if exam else {}),
                            "teacher": row.get("teacher"), "room": row.get("room")})
     return picked
 
@@ -598,6 +601,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         "Кожен рядок — масив із 6 рядків: [Група, №, Кого замінили, Предмет, Викладач, Ауд.]. Порожня клітинка — \"\".\n"
         "Клітинку Група переписуй повністю, включно з усіма рядками й скороченими номерами, наприклад КІ-231,233 ПІ-231,232.\n"
         "№ — текст стовпця без змін: академічні години або час початку. Предмет дослівно, скорочення не розшифровуй.\n"
+        "Для екзаменів збережи час точно як на фото (наприклад 8:30), не замінюй його номером пари. Залиш слово екзамен або іспит у предметі.\n"
     )
     prompt = (
         f"Проаналізуй фотографію таблиці замін занять для групи '{group_name}'.\n"
@@ -779,11 +783,17 @@ def _parse_result(result, group_name: str, next_work_date: str, allow_empty: boo
         if grp == target_norm or not grp:
             subj_raw = str(r.get("newSubject", "")).strip()
             if subj_raw:
-                pair_num = normalize_lesson_pair(r.get("lessonNumber"), r.get("lessons", ""))
+                hours = str(r.get("lessons") or r.get("lessonNumber") or "")
+                clock = None
+                if replacements.is_exam(subj_raw) and ":" in hours:
+                    pair_num, clock = replacements.exam_slot(hours)
+                else:
+                    pair_num = normalize_lesson_pair(r.get("lessonNumber"), r.get("lessons", ""))
                 filtered.append({
                     "date": date_str,
                     "group_name": group_name,
                     "lesson_number": pair_num,
+                    **({"exam_time": clock} if clock else {}),
                     "new_subject": expand_subject(subj_raw),
                     "teacher": expand_teacher(r.get("teacher")),
                     "room": str(r.get("room")) if r.get("room") is not None else None,

@@ -799,9 +799,9 @@
         el('p',{},'Твій навчальний день — під контролем.'),
       ),
       btn([
-        el('span',{class:'eyebrow hero-eyebrow'},icon('schedule'),lesson?.ongoing?'ЗАРАЗ ТРИВАЄ':'НАЙБЛИЖЧА ПАРА'),
+        el('span',{class:'eyebrow hero-eyebrow'},icon('schedule'),lesson?.exam_time?'ЕКЗАМЕН':lesson?.ongoing?'ЗАРАЗ ТРИВАЄ':'НАЙБЛИЖЧА ПАРА'),
         el('strong',{}, lesson ? subjects.join(' / ') : 'Переглянути розклад'),
-        small(lesson ? [lesson.date !== S.data.today ? lessonDate : null, lesson.startTime+'–'+lesson.endTime, rooms.length ? 'ауд. '+[...new Set(rooms)].join(' / ') : null].filter(Boolean).join(' · ') : 'Пари, заміни та твій навчальний тиждень'),
+        small(lesson ? [lesson.date !== S.data.today ? lessonDate : null, lesson.exam_time||lesson.startTime+'–'+lesson.endTime, rooms.length ? 'ауд. '+[...new Set(rooms)].join(' / ') : null].filter(Boolean).join(' · ') : 'Пари, заміни та твій навчальний тиждень'),
       ],()=>{S.scheduleDate=lesson?.date || S.data.today; navigate('schedule');},'card upcoming-card'),
       primary ? btn([
         el('div',{class:'hero-top'},el('span',{class:'eyebrow hero-eyebrow'},icon('queues'),'ТВІЙ ЗАПИС'),primary.status==='archived'?el('span',{class:'status archived'},'Архівна черга'):null),
@@ -1428,13 +1428,13 @@
       el(
         "div",
         { class: "lesson-number" },
-        slot.number,
-        el("small", {}, "пара"),
+        slot.exam_time ? icon("schedule") : slot.number,
+        slot.exam_time ? null : el("small", {}, "пара"),
       ),
       el(
         "div",
         { class: "lesson-body" },
-        slot.startTime && slot.endTime
+        slot.exam_time ? el("small", {class:"lesson-time"}, slot.exam_time) : slot.startTime && slot.endTime
           ? el(
               "small",
               { class: "lesson-time" },
