@@ -76,6 +76,7 @@ POLLING_RETRY_SECONDS = integer('POLLING_RETRY_SECONDS', 5, 1, 3600)
 POLLS_WATCH_INTERVAL = integer('POLLS_WATCH_INTERVAL', 15, 1, 3600)
 SCHEDULE_CHECK_INTERVAL = integer('SCHEDULE_CHECK_INTERVAL', 60, 1, 3600)
 RECOGNITION_API_KEY = os.getenv('NVIDIA_API_KEY', '').strip() or os.getenv('RECOGNITION_API_KEY', '').strip()
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '').strip()
 RECOGNITION_PROVIDER = os.getenv('RECOGNITION_PROVIDER', 'auto').strip().lower()
 if RECOGNITION_PROVIDER in {'auto', 'ocr'}:
     RECOGNITION_PROVIDER = 'nvidia' if RECOGNITION_API_KEY.startswith('nvapi-') else 'disabled'
@@ -129,10 +130,12 @@ def validate_runtime():
         raise RuntimeError('NOTIFICATION_TIME must use HH:MM')
     if LOG_LEVEL not in {'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'}:
         raise RuntimeError('LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL')
-    if RECOGNITION_PROVIDER not in {'nvidia', 'disabled'}:
-        raise RuntimeError('RECOGNITION_PROVIDER must be nvidia or disabled')
+    if RECOGNITION_PROVIDER not in {'nvidia', 'gemini', 'disabled'}:
+        raise RuntimeError('RECOGNITION_PROVIDER must be nvidia, gemini or disabled')
     if RECOGNITION_PROVIDER == 'nvidia' and not RECOGNITION_API_KEY.startswith('nvapi-'):
         raise RuntimeError('Set NVIDIA_API_KEY to an NVIDIA API key or disable recognition')
+    if RECOGNITION_PROVIDER == 'gemini' and not GEMINI_API_KEY:
+        raise RuntimeError('Set GEMINI_API_KEY to enable Gemini recognition')
     if GROUP_CHAT_ID and not GROUP_CHAT_ID.lstrip('-').isdigit():
         raise RuntimeError('GROUP_CHAT_ID must be a Telegram chat ID')
 

@@ -187,7 +187,8 @@ async def poll_once(bot, conn, session):
             if get_state(conn, key) == draft:
                 set_state(conn, key, dict(draft, notified=True))
         set_state(conn, cursor_key, max(post['id'], get_state(conn, cursor_key) or 0))
-        log.info('Channel post %s processed; approval draft delivered', post['id'])
+        log.info('Channel post %s processed, status=%s, replacements=%d, photos=%s',
+                 post['id'], draft['status'], len(draft.get('replacements', [])), draft.get('photo_count'))
     set_state(conn, 'channel_last_success', datetime.datetime.now(ZoneInfo(config.TIMEZONE)).isoformat())
 
 
