@@ -189,7 +189,8 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `MINI_APP_URL` | Optional public HTTPS URL ending in `/app/` to expose Mini App launch controls |
 | `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET` | Optional Telegram Login credentials for browser/PWA access; both required together with `MINI_APP_URL` |
 | `NVIDIA_API_KEY` | NVIDIA key for image recognition. Existing `RECOGNITION_API_KEY` values with the `nvapi-` prefix also work. |
-| `RECOGNITION_PROVIDER` | Optional. Set `disabled` to turn off recognition or `nvidia` to require an NVIDIA key. |
+| `RECOGNITION_PROVIDER` | Optional. Set `gemini` for Gemini 3.5 Flash-Lite, `nvidia` for NVIDIA, or `disabled` to turn off recognition. |
+| `GEMINI_API_KEY` | Google AI Studio API key required when `RECOGNITION_PROVIDER=gemini`. |
 | `NVIDIA_MODEL`, `NVIDIA_API_URL` | NVIDIA vision model and chat-completions endpoint. Set `NVIDIA_MODEL=nvidia/nemotron-3.5-parse` to use the NVIDIA document parsing endpoint with the existing key. |
 | `RECOGNITION_TIMEOUT_SECONDS` | Recognition timeout (default: 120 seconds for NVIDIA, 45 otherwise) |
 | `HTTP_HOST`, `PORT` | Web server binding (defaults: `0.0.0.0`, `8080`) |
@@ -200,7 +201,7 @@ See [`.env.example`](.env.example) and [`docs/CONFIGURATION.md`](docs/CONFIGURAT
 | `ENV_FILE` | Alternate environment file path, set before launching |
 | `TEST_DATABASE_URL` | **Test-only** separate PostgreSQL database for integration tests |
 
-An NVIDIA key enables photo recognition. Without a configured public Mini App URL, the Telegram bot controls remain usable.
+An NVIDIA key enables photo recognition in automatic mode. To use Gemini, set `RECOGNITION_PROVIDER=gemini` and `GEMINI_API_KEY`. Without a configured public Mini App URL, the Telegram bot controls remain usable.
 
 ## Mini App and deployment
 

@@ -288,6 +288,7 @@ async def recognize_replacements_from_image(image_bytes: bytes, group_name: str 
 ROW_FIELDS = ("group", "lessons", "replaced", "subject", "teacher", "room")
 NEMOTRON_PARSE_MODEL = "nvidia/nemotron-3.5-parse"
 NEMOTRON_PARSE_URL = f"https://ai.api.nvidia.com/v1/retrieval/{NEMOTRON_PARSE_MODEL}/parse"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
 PARSE_LAYOUT_TAG = re.compile(r"<(?:[xy]_[\d.]+|class_[^<>]+)>")
 PARSE_TABLE = re.compile(r"\\begin\{tabular\}\{[^{}\n]+\}(.*?)\\end\{tabular\}", re.S)
 PARSE_SPAN = re.compile(r"\\multicolumn\{([1-6])\}\{[^{}]*\}\{(.*)\}", re.S)
@@ -535,12 +536,55 @@ async def _request_vision(url, headers, payload, model_name):
         raise BotError(f"Не вдалося обробити зображення: {e}")
 
 
+async def _request_gemini(api_key, prompt, images, max_tokens):
+    parts = [{"text": prompt}]
+    for image in images:
+        mime_type = "image/jpeg"
+        if image.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime_type = "image/png"
+        elif image.startswith(b"RIFF") and image[8:12] == b"WEBP":
+            mime_type = "image/webp"
+        parts.append({"inlineData": {"mimeType": mime_type, "data": base64.b64encode(image).decode("ascii")}})
+
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": max_tokens,
+                             "thinkingConfig": {"thinkingLevel": "MINIMAL"}},
+    }
+    try:
+        timeout = aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession() as session:
+            async with session.post(GEMINI_URL, json=payload, headers={"x-goog-api-key": api_key}, timeout=timeout) as response:
+                if response.status != 200:
+                    log.warning("Gemini vision API returned HTTP %s", response.status)
+                    raise BotError(f"Gemini повернув HTTP {response.status}. Перевірте ключ або квоту API Google.")
+                body = await response.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as error:
+        log.warning("Gemini vision API request failed: %s", type(error).__name__)
+        raise BotError("Не вдалося отримати відповідь від Gemini. Спробуйте пізніше.") from error
+
+    try:
+        candidate = body["candidates"][0]
+        if candidate["finishReason"] != "STOP":
+            raise UnreadableTable("Gemini не завершив читання таблиці. Перевірте фото вручну.")
+        content = "".join(part.get("text", "") for part in candidate["content"]["parts"] if not part.get("thought"))
+        result = json.loads(content)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+        raise UnreadableTable("Gemini повернув порожню або некоректну таблицю.") from error
+    if not isinstance(result, dict) or ("rows" in result and not isinstance(result["rows"], list)):
+        raise UnreadableTable("Gemini повернув некоректний формат таблиці.")
+    return result
+
+
 async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, allow_empty: bool) -> dict:
+    use_gemini = config.RECOGNITION_PROVIDER == "gemini"
     api_key = config.RECOGNITION_API_KEY
-    if not api_key.startswith("nvapi-"):
+    if use_gemini and not config.GEMINI_API_KEY:
+        raise BotError("⚠️ Для розпізнавання замін потрібен ключ Gemini.")
+    if not use_gemini and not api_key.startswith("nvapi-"):
         raise BotError("⚠️ Для розпізнавання замін потрібен ключ NVIDIA.")
     url, model_name = config.NVIDIA_API_URL, config.NVIDIA_MODEL
-    if model_name == NEMOTRON_PARSE_MODEL:
+    if not use_gemini and model_name == NEMOTRON_PARSE_MODEL:
         timeout = aiohttp.ClientTimeout(total=config.RECOGNITION_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             pages = [parse_nemotron_page(await request_parse_page(session, image, api_key)) for image in images]
@@ -610,15 +654,20 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
     }
     payload = {
         "model": model_name,
-        "messages": [_vision_message(prompt, images)],
         # Nemotron reasoning models otherwise spend the whole max_tokens thinking and return content=null.
         "chat_template_kwargs": {"enable_thinking": False},
         "temperature": 0.1,
-        "max_tokens": max(config.RECOGNITION_MAX_TOKENS, 4096),
     }
 
+    async def request_page(instruction, photos, max_tokens):
+        if use_gemini:
+            return await _request_gemini(config.GEMINI_API_KEY, instruction, photos, max_tokens)
+        body = {**payload, "messages": [_vision_message(instruction, photos)], "max_tokens": max_tokens}
+        return await _request_vision(url, headers, body, model_name)
+
+    max_tokens = max(config.RECOGNITION_MAX_TOKENS, 4096)
     if len(images) == 1:
-        result = await _request_vision(url, headers, payload, model_name)
+        result = await request_page(prompt, images, max_tokens)
     else:
         pages = []
         for index, image in enumerate(images, 1):
@@ -627,8 +676,7 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
                 "Без надрукованої шапки поверни dateText=null, date=null, headerWeekType=null і порожні примітки. "
                 "Відсутня шапка не заважає прочитати видимі рядки таблиці."
             )
-            page_payload = {**payload, "messages": [_vision_message(page_prompt, [image])]}
-            pages.append(await _request_vision(url, headers, page_payload, model_name))
+            pages.append(await request_page(page_prompt, [image], max_tokens))
         result = _merge_album_pages(pages, allow_empty=allow_empty)
     if isinstance(result, dict):
         date_text = result.get("dateText")
@@ -639,22 +687,17 @@ async def _ask_ai(images: list[bytes], group_name: str, next_work_date: str, all
         except BotError:
             crops = [crop for image in originals if (crop := _header_crop(image))]
             if crops:
-                check = {
-                    **payload,
-                    "messages": [_vision_message(
-                        'Перепиши дослівно дату та день тижня з назви таблиці на збільшеному фрагменті. '
-                        'Уважно звір усі чотири цифри року. Читай лише надрукований заголовок, '
-                        'не відновлюй відсутні цифри за календарем. Якщо дата нерозбірлива або '
-                        'фрагменти мають різні дати, поверни {"dateText": null}. '
-                        'Інакше поверни лише JSON {"dateText": "<дослівний заголовок із датою і днем тижня>"}.',
-                        crops,
-                    )],
-                    "max_tokens": 160,
-                }
+                check = (
+                    'Перепиши дослівно дату та день тижня з назви таблиці на збільшеному фрагменті. '
+                    'Уважно звір усі чотири цифри року. Читай лише надрукований заголовок, '
+                    'не відновлюй відсутні цифри за календарем. Якщо дата нерозбірлива або '
+                    'фрагменти мають різні дати, поверни {"dateText": null}. '
+                    'Інакше поверни лише JSON {"dateText": "<дослівний заголовок із датою і днем тижня>"}.'
+                )
                 try:
-                    checked = await _request_vision(url, headers, check, model_name)
+                    checked = await request_page(check, crops, 160)
                 except BotError:
-                    log.warning("Could not re-read the replacement table header via NVIDIA")
+                    log.warning("Could not re-read the replacement table header")
                 else:
                     text = checked.get("dateText") if isinstance(checked, dict) else None
                     if isinstance(text, str) and (written := parse_date(text.splitlines())):
